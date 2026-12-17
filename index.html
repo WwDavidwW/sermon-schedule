@@ -105,16 +105,20 @@
      *    Admin 權限的做法。
      * =========================================================================
      */
-
-    const STORAGE_KEY = 'church_sermon_ppt_schedule_v2';
-    const DEFAULT_ADMIN_PASSCODE = 'admin123';
+    const STORAGE_KEY = 'church_sermon_ppt_schedule_v3';
+    const DEFAULT_ADMIN_PASSCODE = 'tpmacY ';
+    const DEFAULT_DRIVE_FOLDER_URL =
+      'https://drive.google.com/drive/folders/1Nv3_YUJgjGfElnW-sIyvTaN1XDg4ur5z?usp=sharing';
+    // 在此填入已部署的 Google Apps Script Web App 網址（例如：https://script.google.com/macros/s/xxxxx/exec）
+    const DEFAULT_APPS_SCRIPT_URL = '';
 
     // Default initial application state
     const DEFAULT_STATE = {
       view: 'years', // 'years' | 'schedule'
       selectedYear: 2026,
-      years: [2025, 2026, 2027],
-      targetStoragePath: '/教會雲端檔案庫/主日講道PPT/',
+      years: [2026, 2027, 2028],
+      targetStoragePath: DEFAULT_DRIVE_FOLDER_URL,
+      appsScriptUrl: DEFAULT_APPS_SCRIPT_URL,
       // Admin authentication & session state
       isAdmin: false,
       adminPasscode: DEFAULT_ADMIN_PASSCODE,
@@ -132,6 +136,8 @@
     };
 
     let appState = loadState();
+    // 暫存目前瀏覽器工作階段中已上載檔案的內容（避免 localStorage 容量爆滿）
+    const sessionFileDataMap = new Map();
 
     /**
      * 載入本地儲存狀態（含容錯處理與既有資料升級）
@@ -151,11 +157,19 @@
           ...structuredClone(DEFAULT_STATE),
           ...parsed,
           isAdmin: Boolean(parsed.isAdmin),
-          adminPasscode:
-            typeof parsed.adminPasscode === 'string' && parsed.adminPasscode.trim()
-              ? parsed.adminPasscode
-              : DEFAULT_ADMIN_PASSCODE,
-          schedules: parsed.schedules || {},
+        adminPasscode:
+          typeof parsed.adminPasscode === 'string' && parsed.adminPasscode.length > 0
+            ? parsed.adminPasscode
+            : DEFAULT_ADMIN_PASSCODE,
+        targetStoragePath:
+          typeof parsed.targetStoragePath === 'string' && parsed.targetStoragePath.trim()
+            ? parsed.targetStoragePath.trim()
+            : DEFAULT_DRIVE_FOLDER_URL,
+        appsScriptUrl:
+          typeof parsed.appsScriptUrl === 'string'
+            ? parsed.appsScriptUrl.trim()
+            : DEFAULT_APPS_SCRIPT_URL,
+        schedules: parsed.schedules || {},
           exportedTableRows: Array.isArray(parsed.exportedTableRows) ? parsed.exportedTableRows : [],
           storedFiles: Array.isArray(parsed.storedFiles) ? parsed.storedFiles : [],
         };
@@ -181,156 +195,36 @@
     }
 
     /**
-     * 將狀態儲存至 localStorage（若檔案過大超出配額則降級儲存不含 base64 的中繼資料）
-     */
-    function saveState() {
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
-      } catch (err) {
-        console.warn('LocalStorage 容量不足，嘗試精簡檔案內容後儲存：', err);
-        try {
-          const lightweight = structuredClone(appState);
-          lightweight.storedFiles = lightweight.storedFiles.map((f) => ({
-            ...f,
-            dataUrl: null,
-            omittedDueToQuota: true,
-          }));
-          Object.keys(lightweight.schedules).forEach((yr) => {
-            lightweight.schedules[yr] = lightweight.schedules[yr].map((item) => ({
-              ...item,
-              fileRecord: item.fileRecord
-                ? { ...item.fileRecord, dataUrl: null, omittedDueToQuota: true }
-                : null,
-            }));
-          });
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(lightweight));
-          showToast('檔案較大，已儲存紀錄與指定路徑（瀏覽器本地快取已自動精簡大型檔案內容）。', 'warning');
-        } catch (innerErr) {
-          console.error('無法寫入 LocalStorage：', innerErr);
-        }
-      }
-    }
-
-    /**
-     * 計算指定年份的 52 個星期日日期
-     */
-    function get52Sundays(year) {
-      const sundays = [];
-      const cursor = new Date(year, 0, 1);
-      const dayOfWeek = cursor.getDay(); // 0 = Sunday
-      const daysUntilSunday = (7 - dayOfWeek) % 7;
-      cursor.setDate(cursor.getDate() + daysUntilSunday);
-
-      for (let i = 0; i < 52; i++) {
-        const current = new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate() + i * 7);
-        const yyyy = current.getFullYear();
-        const mm = String(current.getMonth() + 1).padStart(2, '0');
-        const dd = String(current.getDate()).padStart(2, '0');
-        const shortLabel = `${current.getMonth() + 1}月${current.getDate()}日`;
-        sundays.push({
-          weekNumber: i + 1,
-          isoDate: `${yyyy}-${mm}-${dd}`,
-          displayDate: `${yyyy}/${mm}/${dd}`,
-          shortLabel,
-          weekdayLabel: '星期日',
-        });
-      }
-      return sundays;
-    }
-
-    /**
-     * 建立某一年 52 個星期日的空白日程資料結構
-     */
-    function createYearSundays(year) {
-      const sundays = get52Sundays(year);
-      return sundays.map((s, idx) => ({
-        index: idx,
-        weekNumber: s.weekNumber,
-        isoDate: s.isoDate,
-        displayDate: s.displayDate,
-        shortLabel: s.shortLabel,
-        topic: '',
-        scripture: '',
-        pptText: '',
-        fileRecord: null,
-        confirmedAt: null,
-        isDirty: false,
-        isLocked: false,
-      }));
-    }
-
-    /**
-     * 顯示提示訊息（取代 alert）
-     */
-    function showToast(message, type = 'success') {
-      const container = document.getElementById('toast-container');
-      if (!container) return;
-
-      const palette = {
-        success: 'bg-emerald-800 text-white border-emerald-700',
-        info: 'bg-vesper-800 text-white border-vesper-700',
-        warning: 'bg-amber-800 text-white border-amber-700',
-        error: 'bg-rose-800 text-white border-rose-700',
-      };
-
-      const toast = document.createElement('div');
-      toast.className = `pointer-events-auto animate-fade-in flex items-start gap-2.5 px-4 py-3 rounded-xl border shadow-lg text-sm font-medium ${
-        palette[type] || palette.info
-      }`;
-      toast.innerHTML = `
-        <span class="mt-0.5 shrink-0">${type === 'success' ? '✓' : type === 'warning' ? '⚠' : type === 'error' ? '✕' : 'ℹ'}</span>
-        <span class="leading-snug flex-1">${escapeHtml(message)}</span>
-      `;
-
-      container.appendChild(toast);
-      setTimeout(() => {
-        toast.style.opacity = '0';
-        toast.style.transform = 'translateY(6px)';
-        toast.style.transition = 'all 0.2s ease';
-        setTimeout(() => toast.remove(), 220);
-      }, 3600);
-    }
-
-    /**
-     * HTML 字串跳脫以防 XSS
-     */
-    function escapeHtml(str) {
-      if (str === null || str === undefined) return '';
-      return String(str)
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#039;');
-    }
-
-    /**
-     * 格式化檔案大小
-     */
-    function formatFileSize(bytes) {
-      if (!bytes && bytes !== 0) return '';
-      if (bytes < 1024) return `${bytes} B`;
-      if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-      return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-    }
-
-    /**
-     * 正規化指定儲存路徑
+     * 正規化指定儲存位置（支援 Google Drive 網址或自訂資料夾路徑）
      */
     function normalizeStoragePath(rawPath) {
-      let cleaned = (rawPath || '').trim();
-      if (!cleaned) cleaned = '/教會雲端檔案庫/主日講道PPT/';
+      const trimmed = (rawPath || '').trim();
+      if (!trimmed) return DEFAULT_DRIVE_FOLDER_URL;
+      if (/^https?:\/\//i.test(trimmed)) {
+        return trimmed;
+      }
+      let cleaned = trimmed;
       if (!cleaned.startsWith('/')) cleaned = '/' + cleaned;
       if (!cleaned.endsWith('/')) cleaned = cleaned + '/';
       return cleaned;
     }
 
     /**
-     * 取得某一年份、某一星期日的指定檔案儲存路徑
+     * 取得某一年份、某一星期日的指定檔案儲存位置說明／連結
      */
     function getSundayStorageFolder(year, isoDate) {
       const base = normalizeStoragePath(appState.targetStoragePath);
+      if (/^https?:\/\//i.test(base)) {
+        return base;
+      }
       return `${base}${year}/${isoDate}/`;
+    }
+
+    /**
+     * 判斷指定位置是否為可點擊開啟的網址
+     */
+    function isHttpUrl(str) {
+      return typeof str === 'string' && /^https?:\/\//i.test(str.trim());
     }
 
     /**
@@ -353,15 +247,16 @@
       event.preventDefault();
       const input = document.getElementById('admin-passcode-input');
       if (!input) return;
+      // 精確比對密碼字串（包含尾隨空白字元）
       const entered = input.value;
       if (entered === appState.adminPasscode) {
         appState.isAdmin = true;
         appState.showAdminModal = false;
         saveState();
         render();
-        showToast('已切換至管理員（Admin）模式，您可勾選或解除各星期日鎖定並修改內容。', 'success');
+        showToast('已切換至管理員（Admin）模式，您可勾選或取消勾選各星期日鎖定。', 'success');
       } else {
-        showToast('管理員密碼不正確，請重新輸入。', 'error');
+        showToast('管理員密碼不正確，請重新輸入（請留意密碼是否包含尾隨空白字元）。', 'error');
       }
     }
 
@@ -369,7 +264,7 @@
       appState.isAdmin = false;
       saveState();
       render();
-      showToast('已退出管理員模式，目前為一般訪客／同工檢視模式。', 'info');
+      showToast('已退出管理員模式，目前為一般訪客／同工模式。', 'info');
     }
 
     function updateAdminPasscode(event) {
@@ -380,12 +275,12 @@
       }
       const newPassInput = document.getElementById('new-admin-passcode-input');
       if (!newPassInput) return;
-      const trimmed = newPassInput.value.trim();
-      if (trimmed.length < 4) {
+      const nextPass = newPassInput.value;
+      if (nextPass.length < 4) {
         showToast('新管理員密碼至少需要 4 個字元。', 'warning');
         return;
       }
-      appState.adminPasscode = trimmed;
+      appState.adminPasscode = nextPass;
       newPassInput.value = '';
       saveState();
       render();
@@ -400,7 +295,19 @@
       appState.adminPasscode = DEFAULT_ADMIN_PASSCODE;
       saveState();
       render();
-      showToast(`已將管理員密碼重設為預設示範密碼（${DEFAULT_ADMIN_PASSCODE}）。`, 'info');
+      showToast('已將管理員密碼重設為預設密碼。', 'info');
+    }
+
+    /**
+     * 處理非管理員點擊「鎖定」時的提示與引導登入
+     */
+    function handleNonAdminLockClick(event) {
+      if (appState.isAdmin) return;
+      event.preventDefault();
+      event.stopPropagation();
+      appState.showAdminModal = true;
+      render();
+      showToast('只有管理員（Admin）才能勾選或取消鎖定，請先輸入管理員密碼登入。', 'warning');
     }
 
     /**
@@ -408,8 +315,9 @@
      */
     function toggleSundayLock(sundayIdx, checked) {
       if (!appState.isAdmin) {
-        showToast('只有管理員（Admin）才能勾選或解除鎖定。', 'error');
+        appState.showAdminModal = true;
         render();
+        showToast('只有管理員（Admin）才能勾選或取消鎖定，請先登入 Admin。', 'error');
         return;
       }
       const year = appState.selectedYear;
@@ -523,13 +431,59 @@
 
       const item = list[sundayIdx];
       const targetFolder = getSundayStorageFolder(year, item.isoDate);
-      const savedFullPath = `${targetFolder}${file.name}`;
       const nowStr = new Date().toLocaleString('zh-HK', { hour12: false });
 
       const reader = new FileReader();
-      reader.onload = function (e) {
+      reader.onload = async function (e) {
+        const dataUrl = e.target.result;
+        const fileId = `${year}-${item.isoDate}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+        let driveFileUrl = '';
+        let uploadedToDrive = false;
+        let savedFullPath = isHttpUrl(targetFolder)
+          ? targetFolder
+          : `${targetFolder}${file.name}`;
+
+        const scriptUrl = (appState.appsScriptUrl || '').trim();
+        if (scriptUrl) {
+          showToast(`正在上傳「${file.name}」至 Google Drive 資料夾...`, 'info');
+          try {
+            // 使用 text/plain 傳送 JSON，可避免 Apps Script 跨網域預檢（CORS Preflight）問題
+            const response = await fetch(scriptUrl, {
+              method: 'POST',
+              headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+              body: JSON.stringify({
+                fileName: file.name,
+                mimeType: file.type || 'application/octet-stream',
+                base64Data: dataUrl,
+                folderUrl: targetFolder,
+                year,
+                weekNumber: item.weekNumber,
+                isoDate: item.isoDate,
+                displayDate: item.displayDate,
+              }),
+            });
+            const result = await response.json();
+            if (result && result.ok) {
+              uploadedToDrive = true;
+              driveFileUrl = result.fileUrl || '';
+              savedFullPath = result.fileUrl || result.folderUrl || savedFullPath;
+            } else {
+              showToast(
+                (result && result.error) || 'Apps Script 回傳上傳失敗，已先記錄於本機清單。',
+                'warning'
+              );
+            }
+          } catch (err) {
+            console.error('呼叫 Google Apps Script 上傳時發生錯誤：', err);
+            showToast(
+              '無法連線至 Google Apps Script，已先記錄於本機清單；請確認 Web App 存取權限為「任何人」。',
+              'warning'
+            );
+          }
+        }
+
         const fileRecord = {
-          id: `${year}-${item.isoDate}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          id: fileId,
           year,
           weekNumber: item.weekNumber,
           isoDate: item.isoDate,
@@ -539,9 +493,13 @@
           mimeType: file.type || 'application/octet-stream',
           savedFolder: targetFolder,
           savedPath: savedFullPath,
+          driveFileUrl,
+          uploadedToDrive,
           savedAt: nowStr,
-          dataUrl: e.target.result,
         };
+
+        // 保留於目前工作階段記憶體中，方便同一分頁內直接下載核對
+        sessionFileDataMap.set(fileId, dataUrl);
 
         item.fileRecord = fileRecord;
         item.isDirty = true;
@@ -552,7 +510,33 @@
         upsertStoredFile(fileRecord);
         saveState();
         render();
-        showToast(`已選取檔案「${file.name}」，按「確認」即可正式寫入表格與指定位置。`, 'info');
+
+        if (uploadedToDrive) {
+          showToast(`已成功將「${file.name}」上傳至 Google Drive 資料夾！`, 'success');
+        } else if (!scriptUrl) {
+          showToast(
+            `已記錄「${file.name}」。尚未設定 Apps Script 上傳網址，請至「指定儲存位置」填入網址或前往資料夾手動上載。`,
+            'warning'
+          );
+        }
+      };
+
+        // 保留於目前工作階段記憶體中，方便同一分頁內直接下載核對
+        sessionFileDataMap.set(fileId, e.target.result);
+
+        item.fileRecord = fileRecord;
+        item.isDirty = true;
+        if (!item.pptText.trim()) {
+          item.pptText = file.name;
+        }
+
+        upsertStoredFile(fileRecord);
+        saveState();
+        render();
+        showToast(
+          `已記錄「${file.name}」。純前端網頁無法自動寫入 Google Drive，請按「確認」存入表格並點擊「前往 PPT 上載資料夾」完成上載。`,
+          'warning'
+        );
       };
 
       reader.onerror = function () {
@@ -632,7 +616,9 @@
         let fileSaveSummary = '無附件';
         if (item.fileRecord) {
           item.fileRecord.savedFolder = targetFolder;
-          item.fileRecord.savedPath = `${targetFolder}${item.fileRecord.name}`;
+          item.fileRecord.savedPath = isHttpUrl(targetFolder)
+            ? targetFolder
+            : `${targetFolder}${item.fileRecord.name}`;
           item.fileRecord.savedAt = nowStr;
           item.fileRecord.year = year;
           upsertStoredFile(item.fileRecord);
@@ -699,20 +685,21 @@
       appState.targetStoragePath = normalized;
 
       appState.storedFiles = appState.storedFiles.map((f) => {
-        const folder = `${normalized}${f.year}/${f.isoDate}/`;
+        const folder = getSundayStorageFolder(f.year, f.isoDate);
         return {
           ...f,
           savedFolder: folder,
-          savedPath: `${folder}${f.name}`,
+          savedPath: isHttpUrl(folder) ? folder : `${folder}${f.name}`,
         };
       });
 
       appState.exportedTableRows = appState.exportedTableRows.map((r) => {
         if (!r.fileName) return r;
         const iso = r.date.replace(/\//g, '-');
+        const folder = getSundayStorageFolder(r.year, iso);
         return {
           ...r,
-          storagePath: `${normalized}${r.year}/${iso}/${r.fileName}`,
+          storagePath: isHttpUrl(folder) ? folder : `${folder}${r.fileName}`,
         };
       });
 
@@ -811,12 +798,13 @@
         showToast('找不到該檔案紀錄。', 'error');
         return;
       }
-      if (!file.dataUrl) {
-        showToast('此檔案因瀏覽器快取空間限制未保留原始二進位內容，請重新上載一次即可下載。', 'warning');
+      const dataUrl = sessionFileDataMap.get(fileId) || file.dataUrl;
+      if (!dataUrl) {
+        showToast('此檔案未保留於目前瀏覽器工作階段中；如需取得檔案，請前往 Google Drive 資料夾查看或重新上載。', 'warning');
         return;
       }
       const a = document.createElement('a');
-      a.href = file.dataUrl;
+      a.href = dataUrl;
       a.download = file.name;
       document.body.appendChild(a);
       a.click();
@@ -1098,34 +1086,34 @@
       // 建構 52 個星期日欄位
       const sundayColumnsHtml = sundays
         .map((item, idx) => {
-          const isLocked = Boolean(item.isLocked);
-          const hasConfirmed = Boolean(item.confirmedAt);
-          const isDirty = Boolean(item.isDirty);
-
-          let statusBadgeClass =
-            'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-stone-100 text-stone-600 border border-stone-200';
-          let statusBadgeText = '未填寫 / 待確認';
-
-          if (isLocked) {
-            statusBadgeClass =
-              'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-100 text-rose-800 border border-rose-200';
-            statusBadgeText = '🔒 已鎖定';
-          } else if (isDirty) {
-            statusBadgeClass =
-              'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-100 text-amber-800 border border-amber-200';
-            statusBadgeText = '待確認儲存';
-          } else if (hasConfirmed) {
-            statusBadgeClass =
-              'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-100 text-emerald-800 border border-emerald-200';
-            statusBadgeText = '已存入表格';
-          }
-
-          const filePreviewHtml = item.fileRecord
-            ? `
-              <div class="mt-2 p-2 rounded-lg bg-vesper-50 border border-vesper-200 text-[11px] text-stone-700">
-                <div class="flex items-start justify-between gap-1.5">
-                  <div class="font-semibold text-vesper-800 break-all leading-tight">
-                    📎 ${escapeHtml(item.fileRecord.name)}
+                  <div class="text-[10px] text-vesper-700 break-all mt-1 bg-white/90 px-1.5 py-1 rounded border border-vesper-100 space-y-1">
+                    <div>上載位置：${escapeHtml(item.fileRecord.savedPath || getSundayStorageFolder(year, item.isoDate))}</div>
+                    <div class="flex flex-wrap gap-2">
+                      ${
+                        item.fileRecord.driveFileUrl
+                          ? `<a
+                              href="${escapeHtml(item.fileRecord.driveFileUrl)}"
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              class="inline-flex items-center gap-1 font-semibold text-emerald-700 underline hover:text-emerald-900"
+                            >
+                              <span>✓ 開啟已上傳雲端檔案</span>
+                            </a>`
+                          : ''
+                      }
+                      ${
+                        isHttpUrl(getSundayStorageFolder(year, item.isoDate))
+                          ? `<a
+                              href="${escapeHtml(getSundayStorageFolder(year, item.isoDate))}"
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              class="inline-flex items-center gap-1 font-semibold text-vesper-800 underline hover:text-vesper-900"
+                            >
+                              <span>↗ 前往 Google Drive 資料夾</span>
+                            </a>`
+                          : ''
+                      }
+                    </div>
                   </div>
                   ${
                     isLocked
@@ -1143,14 +1131,42 @@
                 <div class="text-[10px] text-stone-500 mt-1">
                   大小：${formatFileSize(item.fileRecord.size)}
                 </div>
-                <div class="text-[10px] font-mono text-vesper-700 break-all mt-0.5 bg-white/80 px-1.5 py-0.5 rounded border border-vesper-100">
-                  位置：${escapeHtml(getSundayStorageFolder(year, item.isoDate) + item.fileRecord.name)}
+                <div class="text-[10px] text-vesper-700 break-all mt-1 bg-white/90 px-1.5 py-1 rounded border border-vesper-100 space-y-1">
+                  <div>上載位置：${escapeHtml(getSundayStorageFolder(year, item.isoDate))}</div>
+                  ${
+                    isHttpUrl(getSundayStorageFolder(year, item.isoDate))
+                      ? `<a
+                          href="${escapeHtml(getSundayStorageFolder(year, item.isoDate))}"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          class="inline-flex items-center gap-1 font-semibold text-vesper-800 underline hover:text-vesper-900"
+                        >
+                          <span>↗ 前往 Google Drive 上載此檔案</span>
+                        </a>`
+                      : ''
+                  }
                 </div>
               </div>
             `
             : `
-              <div class="mt-2 text-[11px] text-stone-400">
-                指定位置：<span class="font-mono break-all">${escapeHtml(getSundayStorageFolder(year, item.isoDate))}</span>
+              <div class="mt-2 text-[11px] text-stone-500 space-y-1">
+                <div class="break-all">
+                  上載資料夾：<span class="font-mono text-stone-700">${escapeHtml(
+                    getSundayStorageFolder(year, item.isoDate)
+                  )}</span>
+                </div>
+                ${
+                  isHttpUrl(getSundayStorageFolder(year, item.isoDate))
+                    ? `<a
+                        href="${escapeHtml(getSundayStorageFolder(year, item.isoDate))}"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        class="inline-flex items-center gap-1 text-[11px] font-semibold text-vesper-700 hover:text-vesper-900 underline"
+                      >
+                        <span>↗ 前往 PPT 上載資料夾</span>
+                      </a>`
+                    : ''
+                }
               </div>
             `;
 
@@ -1281,19 +1297,20 @@
                   <!-- 鎖定核取方塊：只有 Admin 才能勾選或取消勾選 -->
                   <label
                     for="lock-checkbox-${idx}"
+                    onclick="handleNonAdminLockClick(event)"
                     title="${
                       isAdmin
                         ? isLocked
-                          ? '管理員：點擊解除此星期日鎖定'
+                          ? '管理員：點擊取消勾選即可解除鎖定'
                           : '管理員：勾選鎖定此星期日，防止他人修改'
-                        : '只有管理員（Admin）才能勾選或解除鎖定'
+                        : '只有管理員（Admin）才能勾選或取消鎖定，點擊可登入 Admin'
                     }"
                     class="inline-flex items-center gap-1.5 px-2.5 py-2.5 rounded-xl border text-xs font-semibold select-none transition ${
                       isAdmin
                         ? isLocked
                           ? 'bg-rose-100 border-rose-300 text-rose-900 cursor-pointer hover:bg-rose-200'
                           : 'bg-white border-sanctuary-300 text-stone-800 cursor-pointer hover:bg-sanctuary-100'
-                        : 'bg-stone-100 border-stone-200 text-stone-400 cursor-not-allowed opacity-75'
+                        : 'bg-stone-100 border-stone-200 text-stone-500 cursor-pointer hover:bg-stone-200/70'
                     }"
                   >
                     <input
@@ -1421,24 +1438,36 @@
           <!-- Designated Storage Path Bar -->
           <div class="bg-sanctuary-50 border-t border-sanctuary-200/80 px-3 sm:px-6 py-2">
             <div class="max-w-[1600px] mx-auto flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 text-xs text-stone-600">
-              <div class="flex items-center gap-2 min-w-0">
-                <span class="font-semibold text-sanctuary-800 shrink-0">PPT 指定儲存位置：</span>
-                <code class="font-mono bg-white px-2 py-0.5 rounded border border-sanctuary-200 text-stone-800 truncate">
-                  ${escapeHtml(appState.targetStoragePath)}${year}/[星期日日期]/
+              <div class="flex items-center gap-2 min-w-0 flex-wrap">
+                <span class="font-semibold text-sanctuary-800 shrink-0">PPT 上載資料夾：</span>
+                <code class="font-mono bg-white px-2 py-0.5 rounded border border-sanctuary-200 text-stone-800 truncate max-w-xs sm:max-w-md">
+                  ${escapeHtml(appState.targetStoragePath)}
                 </code>
+                ${
+                  isHttpUrl(appState.targetStoragePath)
+                    ? `<a
+                        href="${escapeHtml(appState.targetStoragePath)}"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-vesper-700 hover:bg-vesper-800 text-white font-semibold shrink-0 transition"
+                      >
+                        <span>↗ 前往 PPT 上載資料夾</span>
+                      </a>`
+                    : ''
+                }
                 <button
                   type="button"
-                  onclick="copyTextToClipboard('${escapeHtml(appState.targetStoragePath + year + '/')}', '儲存路徑')"
+                  onclick="copyTextToClipboard('${escapeHtml(appState.targetStoragePath)}', 'PPT 上載資料夾連結')"
                   class="text-sanctuary-700 hover:underline font-medium shrink-0"
                 >
-                  複製
+                  複製連結
                 </button>
               </div>
               <div class="text-[11px] text-stone-500">
                 ${
                   isAdmin
-                    ? '管理員模式已開啟：可自由勾選或取消各星期日底部的「鎖定」選項。'
-                    : '左右滑動瀏覽 52 個星期日；「鎖定」選項僅限管理員（Admin）勾選或解鎖。'
+                    ? '管理員模式已開啟：可勾選或取消勾選各星期日底部的「鎖定」。'
+                    : '左右滑動瀏覽 52 個星期日；點擊「鎖定」可登入 Admin 管理鎖定狀態。'
                 }
               </div>
             </div>
@@ -1499,99 +1528,42 @@
     }
 
     /**
-     * 渲染管理員（Admin）登入與密碼管理視窗
+     * 更新「指定儲存位置」與「Google Apps Script 上傳網址」
      */
-    function renderAdminModal() {
-      return `
-        <div class="fixed inset-0 z-50 bg-stone-900/50 backdrop-blur-2xs flex items-center justify-center p-4 animate-fade-in">
-          <div class="bg-white border border-sanctuary-200 rounded-2xl shadow-xl max-w-md w-full overflow-hidden">
-            <div class="px-5 py-4 border-b border-sanctuary-200 flex items-center justify-between bg-sanctuary-50">
-              <div>
-                <h3 class="text-lg font-bold text-stone-900">管理員（Admin）權限設定</h3>
-                <p class="text-xs text-stone-500">
-                  ${appState.isAdmin ? '您目前處於 Admin 模式，可勾選或解除各星期日鎖定' : '請輸入管理員密碼以啟用 Admin 鎖定權限'}
-                </p>
-              </div>
-              <button
-                type="button"
-                onclick="toggleAdminModal(false)"
-                class="w-8 h-8 rounded-lg hover:bg-sanctuary-200 text-stone-600 font-bold flex items-center justify-center transition"
-              >
-                ✕
-              </button>
-            </div>
+    function updateTargetStoragePath(event) {
+      event.preventDefault();
+      const input = document.getElementById('storage-path-input');
+      const scriptInput = document.getElementById('apps-script-url-input');
+      if (!input) return;
+      const normalized = normalizeStoragePath(input.value);
+      appState.targetStoragePath = normalized;
+      if (scriptInput) {
+        appState.appsScriptUrl = scriptInput.value.trim();
+      }
 
-            <div class="p-5 space-y-5">
-              ${
-                !appState.isAdmin
-                  ? `
-                    <form onsubmit="loginAsAdmin(event)" class="space-y-3">
-                      <label for="admin-passcode-input" class="block text-xs font-bold text-stone-800">
-                        輸入管理員密碼
-                      </label>
-                      <input
-                        id="admin-passcode-input"
-                        type="password"
-                        required
-                        placeholder="請輸入管理員密碼"
-                        class="w-full px-3.5 py-2.5 rounded-xl bg-white border border-sanctuary-300 text-sm text-stone-900 focus:outline-none focus:ring-2 focus:ring-sanctuary-600"
-                      />
-                      <div class="text-[11px] text-stone-500 bg-sanctuary-50 border border-sanctuary-200 rounded-xl p-3">
-                        示範預設密碼：<code class="font-mono font-semibold text-stone-800">${escapeHtml(
-                          DEFAULT_ADMIN_PASSCODE
-                        )}</code>
-                        （登入後建議立即更改為您專屬的安全密碼；若要真正防止懂程式碼者檢視密碼，請參閱「發佈與權限指南」改用後端或雲端身份驗證）。
-                      </div>
-                      <button
-                        type="submit"
-                        class="w-full py-2.5 px-4 rounded-xl bg-sanctuary-700 hover:bg-sanctuary-800 text-white text-sm font-semibold transition shadow-2xs"
-                      >
-                        驗證並進入 Admin 模式
-                      </button>
-                    </form>
-                  `
-                  : `
-                    <div class="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs sm:text-sm flex items-center justify-between gap-2">
-                      <span>✓ 目前已啟用 <strong>Admin</strong> 權限</span>
-                      <button
-                        type="button"
-                        onclick="logoutAdmin()"
-                        class="px-3 py-1.5 rounded-lg bg-white hover:bg-emerald-100 text-emerald-900 border border-emerald-300 text-xs font-semibold transition"
-                      >
-                        退出 Admin
-                      </button>
-                    </div>
+      appState.storedFiles = appState.storedFiles.map((f) => {
+        const folder = getSundayStorageFolder(f.year, f.isoDate);
+        return {
+          ...f,
+          savedFolder: folder,
+          savedPath: f.driveFileUrl || (isHttpUrl(folder) ? folder : `${folder}${f.name}`),
+        };
+      });
 
-                    <form onsubmit="updateAdminPasscode(event)" class="space-y-2.5 pt-2 border-t border-sanctuary-100">
-                      <label for="new-admin-passcode-input" class="block text-xs font-bold text-stone-800">
-                        更改管理員密碼
-                      </label>
-                      <div class="flex gap-2">
-                        <input
-                          id="new-admin-passcode-input"
-                          type="password"
-                          placeholder="輸入新密碼（最少 4 個字元）"
-                          class="flex-1 px-3 py-2 rounded-xl bg-white border border-sanctuary-300 text-sm text-stone-900 focus:outline-none focus:ring-2 focus:ring-sanctuary-600"
-                        />
-                        <button
-                          type="submit"
-                          class="px-4 py-2 rounded-xl bg-vesper-700 hover:bg-vesper-800 text-white text-xs sm:text-sm font-semibold transition shrink-0"
-                        >
-                          更新密碼
-                        </button>
-                      </div>
-                      <div class="flex justify-end">
-                        <button
-                          type="button"
-                          onclick="resetAdminPasscodeToDefault()"
-                          class="text-[11px] text-stone-500 hover:text-stone-800 underline"
-                        >
-                          重設為預設密碼
-                        </button>
-                      </div>
-                    </form>
-                  `
-              }
+      appState.exportedTableRows = appState.exportedTableRows.map((r) => {
+        if (!r.fileName) return r;
+        const iso = r.date.replace(/\//g, '-');
+        const folder = getSundayStorageFolder(r.year, iso);
+        return {
+          ...r,
+          storagePath: isHttpUrl(folder) ? folder : `${folder}${r.fileName}`,
+        };
+      });
+
+      saveState();
+      render();
+      showToast('已更新指定儲存位置及 Apps Script 上傳設定。', 'success');
+    }
             </div>
           </div>
         </div>
@@ -1624,12 +1596,21 @@
                 <h4 class="text-sm sm:text-base font-bold text-stone-900">一、如何發佈讓任何收到連結的人使用？</h4>
                 <ol class="list-decimal pl-5 space-y-1.5">
                   <li>
-                    <strong>靜態網站託管（最快上線）：</strong>
-                    將此單一 <code class="font-mono bg-white px-1.5 py-0.5 rounded border border-sanctuary-200">index.html</code> 檔案上傳至 <strong>GitHub Pages</strong>、<strong>Netlify</strong>、<strong>Vercel</strong> 或教會網站主機，即可獲得公開網址連結，任何收到連結的人都能在手機或電腦開啟使用。
+                    <strong>靜態網站託管（免費且簡單）：</strong>
+                    將此單一 <code class="font-mono bg-white px-1.5 py-0.5 rounded border border-sanctuary-200">index.html</code> 檔案上傳至 <strong>GitHub Pages</strong>（於儲存庫設定開啟 Pages 並選擇分支與根目錄），即可取得公開網址連結，任何收到連結的人都能在手機或電腦開啟使用。
                   </li>
                   <li>
-                    <strong>多人即時同步與共用檔案（進階建議）：</strong>
-                    目前版本預設將日程與檔案儲存在<strong>個別使用者的瀏覽器本機</strong>，並可隨時按「匯出表格文件」下載 CSV 交接。若希望教會多位同工在不同裝置打開同一連結時<strong>即時看到相同資料並將 PPT 檔案真正存入雲端資料夾</strong>，建議搭配雲端資料庫與雲端儲存空間（例如 Firestore / Supabase Storage 或 Google Drive / SharePoint 同步）。
+                    <strong>Google Drive PPT 上載資料夾：</strong>
+                    系統已預設指定 PPT 上載資料夾為
+                    <a
+                      href="${escapeHtml(DEFAULT_DRIVE_FOLDER_URL)}"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      class="font-semibold text-vesper-700 underline hover:text-vesper-900 break-all"
+                    >
+                      ${escapeHtml(DEFAULT_DRIVE_FOLDER_URL)}
+                    </a>。
+                    請注意：純瀏覽器靜態網頁在未串接 OAuth 或雲端 API 前，無法直接把本機檔案自動推送寫入私人 Google Drive 資料夾；在網頁選擇檔案後，系統會記錄檔名與資料夾連結，請點擊「前往 PPT 上載資料夾」於 Google Drive 中完成實際檔案上載。
                   </li>
                 </ol>
               </section>
@@ -1748,8 +1729,20 @@
                     儲存位置設定
                   </button>
                 </div>
-                <p class="text-[11px] text-stone-500 mt-1.5">
-                  系統會自動依「年份 / 星期日日期」建立子資料夾結構（例如 <code class="font-mono">${escapeHtml(appState.targetStoragePath)}2026/2026-01-04/</code>）。
+                <div class="mt-3 pt-3 border-t border-sanctuary-200/80">
+                  <label for="apps-script-url-input" class="block text-xs font-bold text-stone-800 mb-1.5">
+                    Google Apps Script Web App 上傳網址（選填，用於自動寫入 Google Drive）
+                  </label>
+                  <input
+                    id="apps-script-url-input"
+                    type="url"
+                    value="${escapeHtml(appState.appsScriptUrl || '')}"
+                    placeholder="https://script.google.com/macros/s/你的部署ID/exec"
+                    class="w-full px-3 py-2 rounded-xl bg-white border border-sanctuary-300 font-mono text-xs sm:text-sm text-stone-900 focus:outline-none focus:ring-2 focus:ring-sanctuary-600"
+                  />
+                </div>
+                <p class="text-[11px] text-stone-500 mt-2">
+                  填入已部署的 Apps Script 網址後，在日程表「PPT」上載檔案時會自動傳送至指定的 Google Drive 資料夾並回傳檔案連結。
                 </p>
               </form>
 
@@ -1860,6 +1853,105 @@
           </div>
         </div>
       `;
+    }
+
+    /**
+     * =========================================================================
+     * 輔助工具與日期計算函式 (Utilities & Sunday Date Generator)
+     * =========================================================================
+     */
+
+    function createYearSundays(year) {
+      const numYear = Number(year);
+      const date = new Date(numYear, 0, 1);
+      while (date.getDay() !== 0) {
+        date.setDate(date.getDate() + 1);
+      }
+
+      const sundays = [];
+      for (let i = 0; i < 52; i++) {
+        const current = new Date(date.getFullYear(), date.getMonth(), date.getDate() + i * 7);
+        const yyyy = current.getFullYear();
+        const mm = String(current.getMonth() + 1).padStart(2, '0');
+        const dd = String(current.getDate()).padStart(2, '0');
+        sundays.push({
+          weekNumber: i + 1,
+          isoDate: `${yyyy}-${mm}-${dd}`,
+          displayDate: `${yyyy}/${mm}/${dd}`,
+          shortLabel: `${current.getMonth() + 1}月${current.getDate()}日`,
+          topic: '',
+          scripture: '',
+          pptText: '',
+          fileRecord: null,
+          confirmedAt: '',
+          isDirty: false,
+          isLocked: false,
+        });
+      }
+      return sundays;
+    }
+
+    function saveState() {
+      try {
+        const stateToSave = {
+          view: appState.view,
+          selectedYear: appState.selectedYear,
+          years: appState.years,
+          targetStoragePath: appState.targetStoragePath,
+          appsScriptUrl: appState.appsScriptUrl,
+          isAdmin: Boolean(appState.isAdmin),
+          adminPasscode: appState.adminPasscode,
+          schedules: appState.schedules,
+          exportedTableRows: appState.exportedTableRows,
+          storedFiles: appState.storedFiles,
+        };
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(stateToSave));
+      } catch (err) {
+        console.error('儲存狀態至 localStorage 時發生錯誤：', err);
+      }
+    }
+
+    function formatFileSize(bytes) {
+      const size = Number(bytes) || 0;
+      if (size < 1024) return `${size} B`;
+      if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
+      return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toast-container');
+      if (!container) return;
+
+      const styles = {
+        success: 'bg-emerald-800 text-white border-emerald-700',
+        error: 'bg-rose-800 text-white border-rose-700',
+        warning: 'bg-amber-700 text-white border-amber-600',
+        info: 'bg-stone-800 text-white border-stone-700',
+      };
+
+      const toast = document.createElement('div');
+      toast.className = `pointer-events-auto px-4 py-3 rounded-xl border shadow-lg text-xs sm:text-sm font-medium animate-fade-in ${
+        styles[type] || styles.info
+      }`;
+      toast.textContent = message;
+      container.appendChild(toast);
+
+      setTimeout(() => {
+        toast.style.opacity = '0';
+        toast.style.transition = 'opacity 0.25s ease';
+        setTimeout(() => {
+          toast.remove();
+        }, 250);
+      }, 3600);
     }
 
     // 啟動應用程式渲染
