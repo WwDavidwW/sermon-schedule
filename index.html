@@ -3,14 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>教會講道及 PPT 日程管理系統</title>
-  <!-- Load Tailwind CSS -->
+  <title>少崇講道資訊系統</title>
   <script src="https://cdn.tailwindcss.com"></script>
-  <!-- Load Inter & Noto Sans TC fonts for crisp Traditional Chinese typography -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link
-    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;600;700&display=swap"
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+HK:wght@400;500;600;700&display=swap"
     rel="stylesheet"
   />
   <script>
@@ -18,25 +16,24 @@
       theme: {
         extend: {
           fontFamily: {
-            sans: ['"Noto Sans TC"', 'Inter', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],
+            sans: ['"Noto Sans HK"', '"Inter"', 'sans-serif'],
           },
           colors: {
             sanctuary: {
-              50: '#faf8f5',
-              100: '#f3efe8',
-              200: '#e5ddd0',
-              300: '#d3c5b0',
-              600: '#8b6842',
-              700: '#725435',
-              800: '#5e452c',
-              900: '#4d3925',
+              50: '#f7f6f2',
+              100: '#ece9e0',
+              200: '#dbd5c5',
+              600: '#5b4b38',
+              700: '#4a3c2c',
+              800: '#3d3226',
+              900: '#332a21',
             },
             vesper: {
-              50: '#f4f6f9',
-              100: '#e6ebf2',
-              600: '#2c4c7e',
-              700: '#223c66',
-              800: '#1d3254',
+              50: '#f4f7f5',
+              100: '#e3ece6',
+              600: '#2f6f55',
+              700: '#255944',
+              800: '#1f4838',
             },
           },
         },
@@ -44,1914 +41,1654 @@
     };
   </script>
   <style>
-    /* Custom scrollbar styling for smooth horizontal browsing across 52 Sundays */
+    /* 自訂捲軸樣式，提升橫向 53 欄日程表的瀏覽與操作體驗 */
     .schedule-scroll::-webkit-scrollbar {
       height: 10px;
       width: 10px;
     }
     .schedule-scroll::-webkit-scrollbar-track {
-      background: #f3efe8;
+      background: #ece9e0;
       border-radius: 9999px;
     }
     .schedule-scroll::-webkit-scrollbar-thumb {
-      background: #cbbba3;
+      background: #b7ae9a;
       border-radius: 9999px;
-      border: 2px solid #f3efe8;
+      border: 2px solid #ece9e0;
     }
     .schedule-scroll::-webkit-scrollbar-thumb:hover {
-      background: #a89375;
+      background: #8f846e;
     }
 
-    @keyframes fadeIn {
-      from {
-        opacity: 0;
-        transform: translateY(6px);
-      }
-      to {
-        opacity: 1;
-        transform: translateY(0);
-      }
+    /* 鎖定首欄於橫向捲動時保持可見 */
+    .sticky-first-col {
+      position: sticky;
+      left: 0;
+      z-index: 20;
     }
-    .animate-fade-in {
-      animation: fadeIn 0.25s ease-out forwards;
+    .sticky-first-col-header {
+      position: sticky;
+      left: 0;
+      z-index: 30;
     }
   </style>
 </head>
-<body class="bg-sanctuary-50 text-stone-800 antialiased min-h-screen flex flex-col">
-  <!-- Main Application Container -->
+<body class="bg-sanctuary-50 text-stone-800 min-h-screen flex flex-col antialiased selection:bg-sanctuary-200 selection:text-sanctuary-900">
+  <!-- 主應用程式掛載節點 -->
   <div id="app" class="flex-1 flex flex-col"></div>
 
-  <!-- Toast Notification Container (No alert() used anywhere) -->
+  <!-- 提示訊息橫幅容器 -->
   <div
     id="toast-container"
-    class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"
+    class="fixed bottom-5 right-5 z-50 flex flex-col gap-2.5 max-w-sm w-full pointer-events-none px-4 sm:px-0"
     aria-live="polite"
   ></div>
 
   <script>
-    /**
-     * =========================================================================
-     * 教會講道及 PPT 日程管理系統 (Church Sermon & PPT Schedule Manager)
-     * -------------------------------------------------------------------------
-     * 更新功能：
-     * 1. 管理員（Admin）模式與每欄「鎖定」核取方塊：
-     *    - 預設為一般訪客／同工模式（isAdmin = false），管理員輸入密碼後可切換為
-     *      Admin 模式（預設示範密碼：admin123，並支援自訂／重設管理員密碼）。
-     *    - 每欄底部的「確認」按鈕旁提供「鎖定」選項；僅 Admin 可勾選或取消勾選。
-     *    - 欄位一旦被鎖定，講題、經文、PPT 文字、上載檔案及「確認」按鈕皆停用，
-     *      一般使用者無法修改；Admin 可隨時解鎖及編輯。
-     * 2. 全面移除「第x欄」、「第x列」等字眼，改以自然語意描述。
-     * 3. 內建「發佈與 Admin 權限指南」視窗，說明分享連結發佈方式與限制
-     *    Admin 權限的做法。
-     * =========================================================================
-     */
-    const STORAGE_KEY = 'church_sermon_ppt_schedule_v3';
-    const DEFAULT_ADMIN_PASSCODE = 'tpmacY';
-    const DEFAULT_DRIVE_FOLDER_URL =
-      'https://script.google.com/macros/s/AKfycbzxilHImZuaZM_NbqlNL5DIyKSBtya0pwJ3mmlwg2T14jUTCjsnT3zjoQSTUbU0Ggz2Cg/exec';
-    // 在此填入已部署的 Google Apps Script Web App 網址（例如：https://script.google.com/macros/s/xxxxx/exec）
-    const DEFAULT_APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbzxilHImZuaZM_NbqlNL5DIyKSBtya0pwJ3mmlwg2T14jUTCjsnT3zjoQSTUbU0Ggz2Cg/exec';
+    (function () {
+      'use strict';
 
-    // Default initial application state
-    const DEFAULT_STATE = {
-      view: 'years', // 'years' | 'schedule'
-      selectedYear: 2026,
-      years: [2026, 2027, 2028],
-      targetStoragePath: DEFAULT_DRIVE_FOLDER_URL,
-      appsScriptUrl: DEFAULT_APPS_SCRIPT_URL,
-      // Admin authentication & session state
-      isAdmin: false,
-      adminPasscode: DEFAULT_ADMIN_PASSCODE,
-      // schedules[year][sundayIndex] = { dateStr, topic, scripture, pptText, fileRecord, confirmedAt, isDirty, isLocked }
-      schedules: {},
-      // exportedTableRows: array of confirmed records written to the table file
-      exportedTableRows: [],
-      // storedFiles: array of files saved into the designated storage location
-      storedFiles: [],
-      // UI modal states
-      showStorageModal: false,
-      showTableLogModal: false,
-      showAdminModal: false,
-      showGuideModal: false,
-    };
+      // =====================================================================
+      // 常數與初始設定
+      // =====================================================================
+      const STORAGE_KEY = 'church_sermon_ppt_schedule_v3';
+      const DEFAULT_ADMIN_PASSWORD = '1234'; // 預設 Admin 密碼
+      const DEFAULT_YEARS = [2025, 2026];
+      const ROW_LABELS = ['日期', '講題', '經文', 'PPT'];
+      const SUNDAYS_PER_YEAR = 52;
 
-    let appState = loadState();
-    // 暫存目前瀏覽器工作階段中已上載檔案的內容（避免 localStorage 容量爆滿）
-    const sessionFileDataMap = new Map();
+      // =====================================================================
+      // 應用程式狀態管理
+      // =====================================================================
+      const appState = loadInitialState();
 
-    /**
-     * 載入本地儲存狀態（含容錯處理與既有資料升級）
-     */
-    function loadState() {
-      try {
-        const raw = localStorage.getItem(STORAGE_KEY);
-        if (!raw) {
-          const initial = structuredClone(DEFAULT_STATE);
-          initial.years.forEach((yr) => {
-            initial.schedules[yr] = createYearSundays(yr);
+      /**
+       * 產生指定年度的 52 個星期日日期清單
+       * @param {number} year
+       * @returns {Array<{index: number, isoDate: string, displayDate: string, shortDate: string}>}
+       */
+      function getYearSundays(year) {
+        const sundays = [];
+        const cursor = new Date(year, 0, 1);
+        const dayOfWeek = cursor.getDay(); // 0 = 星期日
+        const daysToFirstSunday = dayOfWeek === 0 ? 0 : 7 - dayOfWeek;
+        cursor.setDate(cursor.getDate() + daysToFirstSunday);
+
+        for (let i = 0; i < SUNDAYS_PER_YEAR; i++) {
+          const y = cursor.getFullYear();
+          const m = String(cursor.getMonth() + 1).padStart(2, '0');
+          const d = String(cursor.getDate()).padStart(2, '0');
+          sundays.push({
+            index: i,
+            isoDate: `${y}-${m}-${d}`,
+            displayDate: `${y}/${m}/${d}`,
+            shortDate: `${m}/${d}`,
           });
-          return initial;
+          cursor.setDate(cursor.getDate() + 7);
         }
-        const parsed = JSON.parse(raw);
-        const merged = {
-          ...structuredClone(DEFAULT_STATE),
-          ...parsed,
-          isAdmin: Boolean(parsed.isAdmin),
-        adminPasscode:
-          typeof parsed.adminPasscode === 'string' && parsed.adminPasscode.length > 0
-            ? parsed.adminPasscode
-            : DEFAULT_ADMIN_PASSCODE,
-        targetStoragePath:
-          typeof parsed.targetStoragePath === 'string' && parsed.targetStoragePath.trim()
-            ? parsed.targetStoragePath.trim()
-            : DEFAULT_DRIVE_FOLDER_URL,
-        appsScriptUrl:
-          typeof parsed.appsScriptUrl === 'string'
-            ? parsed.appsScriptUrl.trim()
-            : DEFAULT_APPS_SCRIPT_URL,
-        schedules: parsed.schedules || {},
-          exportedTableRows: Array.isArray(parsed.exportedTableRows) ? parsed.exportedTableRows : [],
-          storedFiles: Array.isArray(parsed.storedFiles) ? parsed.storedFiles : [],
+        return sundays;
+      }
+
+      /**
+       * 建立單一星期日欄位的預設資料結構
+       * @param {string} dateStr
+       */
+      function createDefaultSundayEntry(dateStr) {
+        return {
+          date: dateStr,
+          topic: '',
+          scripture: '',
+          ppt: '',
+          confirmed: false,
+          locked: false,
+          lastConfirmedAt: '',
         };
-        merged.years.forEach((yr) => {
-          if (!Array.isArray(merged.schedules[yr]) || merged.schedules[yr].length !== 52) {
-            merged.schedules[yr] = createYearSundays(yr);
-          } else {
-            merged.schedules[yr] = merged.schedules[yr].map((item) => ({
-              ...item,
-              isLocked: Boolean(item.isLocked),
-            }));
-          }
-        });
-        return merged;
-      } catch (err) {
-        console.error('載入儲存資料時發生錯誤：', err);
-        const fallback = structuredClone(DEFAULT_STATE);
-        fallback.years.forEach((yr) => {
-          fallback.schedules[yr] = createYearSundays(yr);
-        });
-        return fallback;
-      }
-    }
-
-    /**
-     * 正規化指定儲存位置（支援 Google Drive 網址或自訂資料夾路徑）
-     */
-    function normalizeStoragePath(rawPath) {
-      const trimmed = (rawPath || '').trim();
-      if (!trimmed) return DEFAULT_DRIVE_FOLDER_URL;
-      if (/^https?:\/\//i.test(trimmed)) {
-        return trimmed;
-      }
-      let cleaned = trimmed;
-      if (!cleaned.startsWith('/')) cleaned = '/' + cleaned;
-      if (!cleaned.endsWith('/')) cleaned = cleaned + '/';
-      return cleaned;
-    }
-
-    /**
-     * 取得某一年份、某一星期日的指定檔案儲存位置說明／連結
-     */
-    function getSundayStorageFolder(year, isoDate) {
-      const base = normalizeStoragePath(appState.targetStoragePath);
-      if (/^https?:\/\//i.test(base)) {
-        return base;
-      }
-      return `${base}${year}/${isoDate}/`;
-    }
-
-    /**
-     * 判斷指定位置是否為可點擊開啟的網址
-     */
-    function isHttpUrl(str) {
-      return typeof str === 'string' && /^https?:\/\//i.test(str.trim());
-    }
-
-    /**
-     * =========================================================================
-     * 管理員權限與鎖定操作 (Admin & Lock Actions)
-     * =========================================================================
-     */
-
-    function toggleAdminModal(open) {
-      appState.showAdminModal = Boolean(open);
-      render();
-    }
-
-    function toggleGuideModal(open) {
-      appState.showGuideModal = Boolean(open);
-      render();
-    }
-
-    function loginAsAdmin(event) {
-      event.preventDefault();
-      const input = document.getElementById('admin-passcode-input');
-      if (!input) return;
-      // 精確比對密碼字串（包含尾隨空白字元）
-      const entered = input.value;
-      if (entered === appState.adminPasscode) {
-        appState.isAdmin = true;
-        appState.showAdminModal = false;
-        saveState();
-        render();
-        showToast('已切換至管理員（Admin）模式，您可勾選或取消勾選各星期日鎖定。', 'success');
-      } else {
-        showToast('管理員密碼不正確，請重新輸入（請留意密碼是否包含尾隨空白字元）。', 'error');
-      }
-    }
-
-    function logoutAdmin() {
-      appState.isAdmin = false;
-      saveState();
-      render();
-      showToast('已退出管理員模式，目前為一般訪客／同工模式。', 'info');
-    }
-
-    function updateAdminPasscode(event) {
-      event.preventDefault();
-      if (!appState.isAdmin) {
-        showToast('只有管理員才能更改管理員密碼。', 'error');
-        return;
-      }
-      const newPassInput = document.getElementById('new-admin-passcode-input');
-      if (!newPassInput) return;
-      const nextPass = newPassInput.value;
-      if (nextPass.length < 4) {
-        showToast('新管理員密碼至少需要 4 個字元。', 'warning');
-        return;
-      }
-      appState.adminPasscode = nextPass;
-      newPassInput.value = '';
-      saveState();
-      render();
-      showToast('已成功更新管理員密碼。', 'success');
-    }
-
-    function resetAdminPasscodeToDefault() {
-      if (!appState.isAdmin) {
-        showToast('只有管理員才能重設密碼。', 'error');
-        return;
-      }
-      appState.adminPasscode = DEFAULT_ADMIN_PASSCODE;
-      saveState();
-      render();
-      showToast('已將管理員密碼重設為預設密碼。', 'info');
-    }
-
-    /**
-     * 處理非管理員點擊「鎖定」時的提示與引導登入
-     */
-    function handleNonAdminLockClick(event) {
-      if (appState.isAdmin) return;
-      event.preventDefault();
-      event.stopPropagation();
-      appState.showAdminModal = true;
-      render();
-      showToast('只有管理員（Admin）才能勾選或取消鎖定，請先輸入管理員密碼登入。', 'warning');
-    }
-
-    /**
-     * 勾選或取消勾選某個星期日的「鎖定」狀態（僅 Admin 可操作）
-     */
-    function toggleSundayLock(sundayIdx, checked) {
-      if (!appState.isAdmin) {
-        appState.showAdminModal = true;
-        render();
-        showToast('只有管理員（Admin）才能勾選或取消鎖定，請先登入 Admin。', 'error');
-        return;
-      }
-      const year = appState.selectedYear;
-      const list = appState.schedules[year];
-      if (!list || !list[sundayIdx]) return;
-
-      const item = list[sundayIdx];
-      item.isLocked = Boolean(checked);
-      saveState();
-      render();
-
-      if (item.isLocked) {
-        showToast(`已鎖定 ${item.displayDate} 星期日欄位，一般使用者將無法修改。`, 'warning');
-      } else {
-        showToast(`已解除 ${item.displayDate} 星期日欄位鎖定。`, 'info');
-      }
-    }
-
-    /**
-     * =========================================================================
-     * 互動操作處理函式 (Actions)
-     * =========================================================================
-     */
-
-    function selectYear(year) {
-      const numYear = Number(year);
-      if (!appState.schedules[numYear]) {
-        appState.schedules[numYear] = createYearSundays(numYear);
-      }
-      if (!appState.years.includes(numYear)) {
-        appState.years.push(numYear);
-        appState.years.sort((a, b) => a - b);
-      }
-      appState.selectedYear = numYear;
-      appState.view = 'schedule';
-      saveState();
-      render();
-    }
-
-    function goToYearsHome() {
-      appState.view = 'years';
-      saveState();
-      render();
-    }
-
-    function addCustomYear(event) {
-      event.preventDefault();
-      const input = document.getElementById('new-year-input');
-      if (!input) return;
-      const yr = parseInt(input.value, 10);
-      if (isNaN(yr) || yr < 1900 || yr > 2100) {
-        showToast('請輸入有效的四位數年份（1900–2100）。', 'warning');
-        return;
-      }
-      if (appState.years.includes(yr)) {
-        showToast(`${yr} 年已存在，為您直接開啟該年度表格。`, 'info');
-        selectYear(yr);
-        return;
-      }
-      appState.years.push(yr);
-      appState.years.sort((a, b) => a - b);
-      appState.schedules[yr] = createYearSundays(yr);
-      input.value = '';
-      saveState();
-      render();
-      showToast(`已新增 ${yr} 年日程表（共 52 個星期日）。`, 'success');
-    }
-
-    /**
-     * 更新輸入欄位值（講題 / 經文 / PPT 文字），若已鎖定則拒絕修改
-     */
-    function handleFieldInput(sundayIdx, fieldName, value) {
-      const year = appState.selectedYear;
-      const list = appState.schedules[year];
-      if (!list || !list[sundayIdx]) return;
-
-      if (list[sundayIdx].isLocked) {
-        showToast('此星期日欄位已由管理員鎖定，無法修改。', 'warning');
-        render();
-        return;
       }
 
-      list[sundayIdx][fieldName] = value;
-      list[sundayIdx].isDirty = true;
-
-      const badgeEl = document.getElementById(`status-badge-${sundayIdx}`);
-      if (badgeEl) {
-        badgeEl.className =
-          'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-100 text-amber-800 border border-amber-200';
-        badgeEl.textContent = '待確認儲存';
-      }
-      saveState();
-    }
-
-    /**
-     * 處理 PPT 檔案上載
-     */
-    function handlePptFileUpload(sundayIdx, inputElement) {
-      const file = inputElement.files && inputElement.files[0];
-      if (!file) return;
-
-      const year = appState.selectedYear;
-      const list = appState.schedules[year];
-      if (!list || !list[sundayIdx]) return;
-
-      if (list[sundayIdx].isLocked) {
-        inputElement.value = '';
-        showToast('此星期日欄位已鎖定，無法上載或替換檔案。', 'warning');
-        return;
-      }
-
-      const item = list[sundayIdx];
-      const targetFolder = getSundayStorageFolder(year, item.isoDate);
-      const nowStr = new Date().toLocaleString('zh-HK', { hour12: false });
-
-      const reader = new FileReader();
-      reader.onload = async function (e) {
-        const dataUrl = e.target.result;
-        const fileId = `${year}-${item.isoDate}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-        let driveFileUrl = '';
-        let uploadedToDrive = false;
-        let savedFullPath = isHttpUrl(targetFolder)
-          ? targetFolder
-          : `${targetFolder}${file.name}`;
-
-        const scriptUrl = (appState.appsScriptUrl || '').trim();
-        if (scriptUrl) {
-          showToast(`正在上傳「${file.name}」至 Google Drive 資料夾...`, 'info');
-          try {
-            // 使用 text/plain 傳送 JSON，可避免 Apps Script 跨網域預檢（CORS Preflight）問題
-            const response = await fetch(scriptUrl, {
-              method: 'POST',
-              headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-              body: JSON.stringify({
-                fileName: file.name,
-                mimeType: file.type || 'application/octet-stream',
-                base64Data: dataUrl,
-                folderUrl: targetFolder,
-                year,
-                weekNumber: item.weekNumber,
-                isoDate: item.isoDate,
-                displayDate: item.displayDate,
-              }),
-            });
-            const result = await response.json();
-            if (result && result.ok) {
-              uploadedToDrive = true;
-              driveFileUrl = result.fileUrl || '';
-              savedFullPath = result.fileUrl || result.folderUrl || savedFullPath;
-            } else {
-              showToast(
-                (result && result.error) || 'Apps Script 回傳上傳失敗，已先記錄於本機清單。',
-                'warning'
-              );
-            }
-          } catch (err) {
-            console.error('呼叫 Google Apps Script 上傳時發生錯誤：', err);
-            showToast(
-              '無法連線至 Google Apps Script，已先記錄於本機清單；請確認 Web App 存取權限為「任何人」。',
-              'warning'
-            );
-          }
+      /**
+       * 確保指定年度在 schedules 中擁有完整的 52 筆星期日資料
+       * @param {number} year
+       * @param {Object} schedulesObj
+       */
+      function ensureYearSchedule(year, schedulesObj = appState.schedules) {
+        const sundays = getYearSundays(year);
+        if (!Array.isArray(schedulesObj[year])) {
+          schedulesObj[year] = sundays.map((s) => createDefaultSundayEntry(s.displayDate));
+          return schedulesObj[year];
         }
 
-        const fileRecord = {
-          id: fileId,
-          year,
-          weekNumber: item.weekNumber,
-          isoDate: item.isoDate,
-          displayDate: item.displayDate,
-          name: file.name,
-          size: file.size,
-          mimeType: file.type || 'application/octet-stream',
-          savedFolder: targetFolder,
-          savedPath: savedFullPath,
-          driveFileUrl,
-          uploadedToDrive,
-          savedAt: nowStr,
+        const existingList = schedulesObj[year];
+        const normalized = sundays.map((s, idx) => {
+          const raw = existingList[idx] && typeof existingList[idx] === 'object' ? existingList[idx] : {};
+          return {
+            date: s.displayDate,
+            topic: typeof raw.topic === 'string' ? raw.topic : '',
+            scripture: typeof raw.scripture === 'string' ? raw.scripture : '',
+            ppt: typeof raw.ppt === 'string' ? raw.ppt : '',
+            confirmed: Boolean(raw.confirmed),
+            locked: Boolean(raw.locked),
+            lastConfirmedAt: typeof raw.lastConfirmedAt === 'string' ? raw.lastConfirmedAt : '',
+          };
+        });
+
+        schedulesObj[year] = normalized;
+        return normalized;
+      }
+
+      /**
+       * 安全讀取並清理本地儲存狀態
+       */
+      function loadInitialState() {
+        const fallbackSchedules = {};
+        DEFAULT_YEARS.forEach((yr) => ensureYearSchedule(yr, fallbackSchedules));
+
+        const fallback = {
+          currentView: 'years', // 'years' | 'schedule'
+          selectedYear: DEFAULT_YEARS[0],
+          years: [...DEFAULT_YEARS],
+          schedules: fallbackSchedules,
+          exportedTableRows: [],
+          isAdmin: false,
+          showAdminModal: false,
+          showRecordsModal: false,
+          adminError: '',
         };
 
-        // 保留於目前工作階段記憶體中，方便同一分頁內直接下載核對
-        sessionFileDataMap.set(fileId, dataUrl);
+        try {
+          const rawStr = localStorage.getItem(STORAGE_KEY);
+          if (!rawStr) return fallback;
 
-        item.fileRecord = fileRecord;
-        item.isDirty = true;
-        if (!item.pptText.trim()) {
-          item.pptText = file.name;
+          const parsed = JSON.parse(rawStr);
+          if (!parsed || typeof parsed !== 'object') return fallback;
+
+          const cleanYears = Array.isArray(parsed.years)
+            ? Array.from(
+                new Set(
+                  parsed.years
+                    .map((y) => parseInt(y, 10))
+                    .filter((y) => Number.isInteger(y) && y >= 1900 && y <= 2999)
+                )
+              ).sort((a, b) => a - b)
+            : [];
+
+          const years = cleanYears.length > 0 ? cleanYears : [...DEFAULT_YEARS];
+
+          const schedules = {};
+          const rawSchedules = parsed.schedules && typeof parsed.schedules === 'object' ? parsed.schedules : {};
+          years.forEach((yr) => {
+            schedules[yr] = ensureYearSchedule(yr, { [yr]: rawSchedules[yr] })[0]
+              ? schedules[yr]
+              : ensureYearSchedule(yr, rawSchedules);
+          });
+          // 重新正確填充 schedules 物件
+          const finalSchedules = {};
+          years.forEach((yr) => {
+            finalSchedules[yr] = ensureYearSchedule(yr, rawSchedules);
+          });
+
+          const parsedYear = parseInt(parsed.selectedYear, 10);
+          const selectedYear = years.includes(parsedYear) ? parsedYear : years[0];
+
+          const exportedTableRows = Array.isArray(parsed.exportedTableRows)
+            ? parsed.exportedTableRows
+                .filter((r) => r && typeof r === 'object')
+                .map((r, i) => ({
+                  id: typeof r.id === 'string' && r.id ? r.id : `rec_${Date.now()}_${i}`,
+                  year: parseInt(r.year, 10) || selectedYear,
+                  sundayIndex: Number.isInteger(parseInt(r.sundayIndex, 10))
+                    ? parseInt(r.sundayIndex, 10)
+                    : 0,
+                  date: typeof r.date === 'string' ? r.date : '',
+                  topic: typeof r.topic === 'string' ? r.topic : '',
+                  scripture: typeof r.scripture === 'string' ? r.scripture : '',
+                  ppt: typeof r.ppt === 'string' ? r.ppt : '',
+                  locked: Boolean(r.locked),
+                  confirmedAt: typeof r.confirmedAt === 'string' ? r.confirmedAt : '',
+                }))
+            : [];
+
+          const isAdmin = Boolean(parsed.isAdmin);
+          const adminPassword =
+            typeof parsed.adminPassword === 'string' && parsed.adminPassword.length > 0
+              ? parsed.adminPassword
+              : DEFAULT_ADMIN_PASSWORD;
+          const validViews = ['years', 'schedule', 'admin'];
+          const currentView =
+            validViews.includes(parsed.currentView) &&
+            (parsed.currentView !== 'admin' || isAdmin) &&
+            (parsed.currentView !== 'schedule' || years.includes(selectedYear))
+              ? parsed.currentView
+              : 'years';
+
+          return {
+            currentView,
+            selectedYear,
+            years,
+            schedules: finalSchedules,
+            exportedTableRows,
+            isAdmin,
+            adminPassword,
+            showAdminModal: false,
+            showRecordsModal: false,
+            adminError: '',
+            passwordFeedback: '',
+            passwordFeedbackType: 'info',
+          };
+        } catch (err) {
+          console.error('讀取本地狀態時發生錯誤：', err);
+          return {
+            ...fallback,
+            adminPassword: DEFAULT_ADMIN_PASSWORD,
+            passwordFeedback: '',
+            passwordFeedbackType: 'info',
+          };
+        }
+      }
+
+      /**
+       * 儲存狀態至 localStorage
+       */
+      function saveState() {
+        try {
+          const payload = {
+            currentView: appState.currentView,
+            selectedYear: appState.selectedYear,
+            years: appState.years,
+            schedules: appState.schedules,
+            exportedTableRows: appState.exportedTableRows,
+            isAdmin: appState.isAdmin,
+            adminPassword: appState.adminPassword,
+          };
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+        } catch (err) {
+          console.error('儲存本地狀態時發生錯誤：', err);
+          showToast('無法儲存資料至瀏覽器，請檢查儲存空間權限。', 'error');
+        }
+      }
+
+      /**
+       * HTML 逸出工具，防止 XSS 與排版破壞
+       * @param {*} value
+       */
+      function escapeHtml(value) {
+        return String(value ?? '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      /**
+       * 取得目前時間字串（香港/本地格式）
+       */
+      function getNowTimestamp() {
+        const now = new Date();
+        const pad = (n) => String(n).padStart(2, '0');
+        return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(
+          now.getHours()
+        )}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+      }
+
+      /**
+       * 顯示提示訊息
+       * @param {string} message
+       * @param {'info'|'success'|'warning'|'error'} type
+       */
+      function showToast(message, type = 'info') {
+        const container = document.getElementById('toast-container');
+        if (!container) return;
+
+        const styleMap = {
+          success: 'bg-vesper-800 text-white border-vesper-700',
+          warning: 'bg-amber-800 text-white border-amber-700',
+          error: 'bg-rose-800 text-white border-rose-700',
+          info: 'bg-sanctuary-900 text-white border-sanctuary-800',
+        };
+
+        const toast = document.createElement('div');
+        toast.className = `pointer-events-auto flex items-center justify-between gap-3 px-4 py-3 rounded-xl border shadow-lg text-sm font-medium transition-all duration-200 ${
+          styleMap[type] || styleMap.info
+        }`;
+        toast.innerHTML = `
+          <span>${escapeHtml(message)}</span>
+          <button
+            type="button"
+            aria-label="關閉提示"
+            class="text-white/80 hover:text-white text-base leading-none px-1 focus:outline-none"
+          >&times;</button>
+        `;
+
+        const closeBtn = toast.querySelector('button');
+        const removeToast = () => {
+          if (toast.parentNode) {
+            toast.parentNode.removeChild(toast);
+          }
+        };
+        if (closeBtn) {
+          closeBtn.addEventListener('click', removeToast);
         }
 
-        upsertStoredFile(fileRecord);
+        container.appendChild(toast);
+        setTimeout(removeToast, 3400);
+      }
+
+      // =====================================================================
+      // 導航、年度管理與 Admin 權限邏輯
+      // =====================================================================
+      function goToYearSelection() {
+        appState.currentView = 'years';
+        appState.showRecordsModal = false;
         saveState();
         render();
+      }
 
-        if (uploadedToDrive) {
-          showToast(`已成功將「${file.name}」上傳至 Google Drive 資料夾！`, 'success');
-        } else if (!scriptUrl) {
-          showToast(
-            `已記錄「${file.name}」。尚未設定 Apps Script 上傳網址，請至「指定儲存位置」填入網址或前往資料夾手動上載。`,
-            'warning'
-          );
+      function openAdminPage() {
+        if (!appState.isAdmin) {
+          openAdminModal('只有 Admin 才能進入 Admin 管理頁面，請先登入。');
+          return;
         }
-      };
+        saveState();
+        window.location.href = 'Admin.html';
+      }
 
-        // 保留於目前工作階段記憶體中，方便同一分頁內直接下載核對
-        sessionFileDataMap.set(fileId, e.target.result);
-
-        item.fileRecord = fileRecord;
-        item.isDirty = true;
-        if (!item.pptText.trim()) {
-          item.pptText = file.name;
+      function openYearSchedule(year) {
+        const numYear = parseInt(year, 10);
+        if (!appState.years.includes(numYear)) {
+          showToast('找不到所選年度。', 'error');
+          return;
         }
-
-        upsertStoredFile(fileRecord);
+        appState.selectedYear = numYear;
+        ensureYearSchedule(numYear);
+        appState.currentView = 'schedule';
         saveState();
         render();
-        showToast(
-          `已記錄「${file.name}」。純前端網頁無法自動寫入 Google Drive，請按「確認」存入表格並點擊「前往 PPT 上載資料夾」完成上載。`,
-          'warning'
-        );
-      };
-
-      reader.onerror = function () {
-        showToast('讀取上載檔案時發生錯誤，請重新選擇檔案。', 'error');
-      };
-
-      reader.readAsDataURL(file);
-      inputElement.value = '';
-    }
-
-    /**
-     * 移除某欄已附帶的檔案
-     */
-    function removeAttachedFile(sundayIdx) {
-      const year = appState.selectedYear;
-      const list = appState.schedules[year];
-      if (!list || !list[sundayIdx]) return;
-
-      if (list[sundayIdx].isLocked) {
-        showToast('此星期日欄位已鎖定，無法移除檔案。', 'warning');
-        return;
       }
 
-      const removed = list[sundayIdx].fileRecord;
-      list[sundayIdx].fileRecord = null;
-      list[sundayIdx].isDirty = true;
+      function addYear(event) {
+        if (event) event.preventDefault();
 
-      if (removed && removed.id) {
-        appState.storedFiles = appState.storedFiles.filter((f) => f.id !== removed.id);
-      }
-      saveState();
-      render();
-      showToast('已移除該星期日的附件檔案。', 'info');
-    }
-
-    /**
-     * 將檔案紀錄新增或更新至「指定儲存位置」檔案庫
-     */
-    function upsertStoredFile(fileRecord) {
-      const idx = appState.storedFiles.findIndex(
-        (f) => f.year === fileRecord.year && f.isoDate === fileRecord.isoDate
-      );
-      if (idx >= 0) {
-        appState.storedFiles[idx] = fileRecord;
-      } else {
-        appState.storedFiles.unshift(fileRecord);
-      }
-    }
-
-    /**
-     * 點擊每欄底部的「確認」按鈕：
-     * 若欄位已鎖定則拒絕儲存；否則更新狀態並寫入表格文件及指定儲存位置
-     */
-    function confirmSundayColumn(sundayIdx) {
-      try {
-        const year = appState.selectedYear;
-        const list = appState.schedules[year];
-        if (!list || !list[sundayIdx]) return;
-
-        const item = list[sundayIdx];
-        if (item.isLocked) {
-          showToast(` ${item.displayDate} 星期日欄位已鎖定，無法變更或儲存。`, 'warning');
+        if (!appState.isAdmin) {
+          openAdminModal('只有 Admin 才能新增年份，請先登入。');
           return;
         }
 
-        const topicEl = document.getElementById(`topic-input-${sundayIdx}`);
-        const scriptureEl = document.getElementById(`scripture-input-${sundayIdx}`);
-        const pptTextEl = document.getElementById(`ppt-text-input-${sundayIdx}`);
+        const input = document.getElementById('new-year-input');
+        if (!input) return;
 
-        if (topicEl) item.topic = topicEl.value;
-        if (scriptureEl) item.scripture = scriptureEl.value;
-        if (pptTextEl) item.pptText = pptTextEl.value;
-
-        const nowStr = new Date().toLocaleString('zh-HK', { hour12: false });
-        const targetFolder = getSundayStorageFolder(year, item.isoDate);
-
-        let fileSaveSummary = '無附件';
-        if (item.fileRecord) {
-          item.fileRecord.savedFolder = targetFolder;
-          item.fileRecord.savedPath = isHttpUrl(targetFolder)
-            ? targetFolder
-            : `${targetFolder}${item.fileRecord.name}`;
-          item.fileRecord.savedAt = nowStr;
-          item.fileRecord.year = year;
-          upsertStoredFile(item.fileRecord);
-          fileSaveSummary = item.fileRecord.savedPath;
+        const yearVal = parseInt(input.value.trim(), 10);
+        if (!Number.isInteger(yearVal) || yearVal < 1900 || yearVal > 2999) {
+          showToast('請輸入有效的四位數年份（1900 — 2999）。', 'warning');
+          return;
         }
 
-        item.confirmedAt = nowStr;
-        item.isDirty = false;
-
-        const rowRecord = {
-          id: `${year}-${item.isoDate}`,
-          year,
-          weekNumber: item.weekNumber,
-          date: item.displayDate,
-          topic: item.topic.trim(),
-          scripture: item.scripture.trim(),
-          pptContent: item.pptText.trim(),
-          fileName: item.fileRecord ? item.fileRecord.name : '',
-          storagePath: item.fileRecord ? item.fileRecord.savedPath : '',
-          isLocked: Boolean(item.isLocked),
-          confirmedAt: nowStr,
-        };
-
-        const existingRowIdx = appState.exportedTableRows.findIndex((r) => r.id === rowRecord.id);
-        if (existingRowIdx >= 0) {
-          appState.exportedTableRows[existingRowIdx] = rowRecord;
-        } else {
-          appState.exportedTableRows.push(rowRecord);
+        if (appState.years.includes(yearVal)) {
+          showToast(`${yearVal} 年度已存在。`, 'warning');
+          return;
         }
 
-        appState.exportedTableRows.sort((a, b) => {
-          if (a.year !== b.year) return a.year - b.year;
-          return a.weekNumber - b.weekNumber;
-        });
+        appState.years.push(yearVal);
+        appState.years.sort((a, b) => a - b);
+        ensureYearSchedule(yearVal);
+        input.value = '';
+        saveState();
+        render();
+        showToast(`已新增 ${yearVal} 年度。`, 'success');
+      }
+
+      function removeYear(year) {
+        if (!appState.isAdmin) {
+          openAdminModal('只有 Admin 才能移除年度，請先登入。');
+          return;
+        }
+
+        const numYear = parseInt(year, 10);
+        if (!appState.years.includes(numYear)) {
+          return;
+        }
+
+        if (appState.years.length <= 1) {
+          showToast('至少需保留一個年度，無法移除最後一個年度。', 'warning');
+          return;
+        }
+
+        const confirmed = window.confirm(`確定要移除 ${numYear} 整個年度及其日程紀錄嗎？`);
+        if (!confirmed) return;
+
+        appState.years = appState.years.filter((y) => y !== numYear);
+        delete appState.schedules[numYear];
+        appState.exportedTableRows = appState.exportedTableRows.filter(
+          (row) => parseInt(row.year, 10) !== numYear
+        );
+
+        if (appState.selectedYear === numYear) {
+          appState.selectedYear = appState.years[0];
+          if (appState.currentView === 'schedule') {
+            appState.currentView = 'years';
+          }
+        }
 
         saveState();
         render();
+        showToast(`已移除 ${numYear} 年度。`, 'success');
+      }
 
-        if (item.fileRecord) {
-          showToast(
-            `已確認 ${item.displayDate} 內容並寫入表格文件；PPT 檔案已儲存至 ${fileSaveSummary}`,
-            'success'
-          );
+      function openAdminModal(noticeMsg = '') {
+        appState.showAdminModal = true;
+        appState.adminError = '';
+        if (noticeMsg) {
+          showToast(noticeMsg, 'warning');
+        }
+        render();
+        setTimeout(() => {
+          const pwdInput = document.getElementById('admin-password-input');
+          if (pwdInput) pwdInput.focus();
+        }, 20);
+      }
+
+      function closeAdminModal() {
+        appState.showAdminModal = false;
+        appState.adminError = '';
+        render();
+      }
+
+      function submitAdminLogin(event) {
+        if (event) event.preventDefault();
+        const pwdInput = document.getElementById('admin-password-input');
+        const entered = pwdInput ? pwdInput.value : '';
+
+        // 精確比對密碼（包含空白字元與大小寫）
+        if (entered === appState.adminPassword) {
+          appState.isAdmin = true;
+          appState.showAdminModal = false;
+          appState.adminError = '';
+          appState.currentView = 'years';
+          appState.passwordFeedback = '';
+          saveState();
+          render();
+          showToast('已成功登入 Admin 權限，正在前往 Admin 管理頁面…', 'success');
+          window.location.href = 'Admin.html';
         } else {
-          showToast(
-            `已確認 ${item.displayDate}（「${item.topic.trim() || '未填講題'}」）並儲存至表格文件。`,
-            'success'
-          );
+          appState.adminError = 'Admin 密碼錯誤，請重新輸入。';
+          render();
+          setTimeout(() => {
+            const retryInput = document.getElementById('admin-password-input');
+            if (retryInput) {
+              retryInput.focus();
+              retryInput.select();
+            }
+          }, 20);
         }
-      } catch (err) {
-        console.error('確認儲存時發生錯誤：', err);
-        showToast('確認儲存時發生錯誤，請稍後再試。', 'error');
-      }
-    }
-
-    /**
-     * 更新「指定儲存位置」路徑，並同步更新現有檔案路徑
-     */
-    function updateTargetStoragePath(event) {
-      event.preventDefault();
-      const input = document.getElementById('storage-path-input');
-      if (!input) return;
-      const normalized = normalizeStoragePath(input.value);
-      appState.targetStoragePath = normalized;
-
-      appState.storedFiles = appState.storedFiles.map((f) => {
-        const folder = getSundayStorageFolder(f.year, f.isoDate);
-        return {
-          ...f,
-          savedFolder: folder,
-          savedPath: isHttpUrl(folder) ? folder : `${folder}${f.name}`,
-        };
-      });
-
-      appState.exportedTableRows = appState.exportedTableRows.map((r) => {
-        if (!r.fileName) return r;
-        const iso = r.date.replace(/\//g, '-');
-        const folder = getSundayStorageFolder(r.year, iso);
-        return {
-          ...r,
-          storagePath: isHttpUrl(folder) ? folder : `${folder}${r.fileName}`,
-        };
-      });
-
-      saveState();
-      render();
-      showToast(`已更新指定儲存位置為：${normalized}`, 'success');
-    }
-
-    /**
-     * 匯出已確認的表格文件（CSV UTF-8 with BOM，可直接以 Excel 開啟且不會亂碼）
-     */
-    function exportTableFile() {
-      const year = appState.selectedYear;
-      let rowsToExport = appState.exportedTableRows.filter((r) => r.year === year);
-      let isDraftExport = false;
-
-      if (rowsToExport.length === 0) {
-        const list = appState.schedules[year] || [];
-        rowsToExport = list.map((item) => ({
-          year,
-          weekNumber: item.weekNumber,
-          date: item.displayDate,
-          topic: item.topic.trim(),
-          scripture: item.scripture.trim(),
-          pptContent: item.pptText.trim(),
-          fileName: item.fileRecord ? item.fileRecord.name : '',
-          storagePath: item.fileRecord ? item.fileRecord.savedPath : '',
-          isLocked: Boolean(item.isLocked),
-          confirmedAt: item.confirmedAt || '草稿（尚未按確認）',
-        }));
-        isDraftExport = true;
       }
 
-      const headers = [
-        '年份',
-        '主日週次',
-        '日期',
-        '講題',
-        '經文',
-        'PPT文字說明',
-        '上載檔案名稱',
-        '指定儲存位置',
-        '鎖定狀態',
-        '確認時間',
-      ];
-
-      const csvEscape = (val) => {
-        const s = String(val ?? '');
-        if (/[",\n\r]/.test(s)) {
-          return `"${s.replace(/"/g, '""')}"`;
+      function logoutAdmin() {
+        appState.isAdmin = false;
+        appState.showRecordsModal = false;
+        appState.passwordFeedback = '';
+        if (appState.currentView === 'admin') {
+          appState.currentView = 'years';
         }
-        return s;
-      };
-
-      const lines = [
-        headers.map(csvEscape).join(','),
-        ...rowsToExport.map((r) =>
-          [
-            r.year,
-            `主日 ${r.weekNumber}`,
-            r.date,
-            r.topic,
-            r.scripture,
-            r.pptContent,
-            r.fileName,
-            r.storagePath,
-            r.isLocked ? '已鎖定' : '未鎖定',
-            r.confirmedAt,
-          ]
-            .map(csvEscape)
-            .join(',')
-        ),
-      ];
-
-      const bom = '\uFEFF';
-      const blob = new Blob([bom + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      const suffix = isDraftExport ? '完整清單' : '已確認紀錄';
-      a.href = url;
-      a.download = `教會講道及PPT日程_${year}年_${suffix}.csv`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-
-      showToast(`已匯出《教會講道及PPT日程_${year}年_${suffix}.csv》表格文件。`, 'success');
-    }
-
-    /**
-     * 下載指定儲存位置內已上載的檔案
-     */
-    function downloadStoredFile(fileId) {
-      const file = appState.storedFiles.find((f) => f.id === fileId);
-      if (!file) {
-        showToast('找不到該檔案紀錄。', 'error');
-        return;
+        saveState();
+        render();
+        showToast('已登出 Admin 權限。', 'info');
       }
-      const dataUrl = sessionFileDataMap.get(fileId) || file.dataUrl;
-      if (!dataUrl) {
-        showToast('此檔案未保留於目前瀏覽器工作階段中；如需取得檔案，請前往 Google Drive 資料夾查看或重新上載。', 'warning');
-        return;
+
+      function updateAdminPassword(event) {
+        if (event) event.preventDefault();
+        if (!appState.isAdmin) {
+          openAdminModal('只有 Admin 才能設定密碼，請先登入。');
+          return;
+        }
+
+        const currentInput = document.getElementById('current-admin-password');
+        const newInput = document.getElementById('new-admin-password');
+        const confirmInput = document.getElementById('confirm-admin-password');
+
+        const currentPwd = currentInput ? currentInput.value : '';
+        const newPwd = newInput ? newInput.value : '';
+        const confirmPwd = confirmInput ? confirmInput.value : '';
+
+        if (currentPwd !== appState.adminPassword) {
+          appState.passwordFeedback = '目前密碼不正確，未能更新密碼。';
+          appState.passwordFeedbackType = 'error';
+          render();
+          showToast('目前密碼不正確。', 'error');
+          return;
+        }
+
+        if (!newPwd || newPwd.length < 1) {
+          appState.passwordFeedback = '新密碼不可為空白。';
+          appState.passwordFeedbackType = 'warning';
+          render();
+          showToast('請輸入新密碼。', 'warning');
+          return;
+        }
+
+        if (newPwd !== confirmPwd) {
+          appState.passwordFeedback = '兩次輸入的新密碼不一致，請重新確認。';
+          appState.passwordFeedbackType = 'warning';
+          render();
+          showToast('新密碼與確認密碼不一致。', 'warning');
+          return;
+        }
+
+        appState.adminPassword = newPwd;
+        appState.passwordFeedback = '已成功更新 Admin 密碼，下次登入將使用新密碼。';
+        appState.passwordFeedbackType = 'success';
+        saveState();
+        render();
+        showToast('已成功更新 Admin 密碼。', 'success');
       }
-      const a = document.createElement('a');
-      a.href = dataUrl;
-      a.download = file.name;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      showToast(`正在下載檔案：${file.name}`, 'info');
-    }
 
-    /**
-     * 複製文字至剪貼簿（使用 execCommand 相容 iframe 環境）
-     */
-    function copyTextToClipboard(text, label = '內容') {
-      const textarea = document.createElement('textarea');
-      textarea.value = text;
-      textarea.style.position = 'fixed';
-      textarea.style.opacity = '0';
-      document.body.appendChild(textarea);
-      textarea.select();
-      try {
-        document.execCommand('copy');
-        showToast(`已複製${label}：${text}`, 'success');
-      } catch (err) {
-        showToast('無法自動複製，請手動選取複製。', 'warning');
-      } finally {
-        document.body.removeChild(textarea);
+      function resetAdminPasswordToDefault() {
+        if (!appState.isAdmin) {
+          openAdminModal('只有 Admin 才能重設密碼，請先登入。');
+          return;
+        }
+
+        const ok = window.confirm('確定要將 Admin 密碼重設為預設密碼嗎？');
+        if (!ok) return;
+
+        appState.adminPassword = DEFAULT_ADMIN_PASSWORD;
+        appState.passwordFeedback = '已將 Admin 密碼重設為預設密碼。';
+        appState.passwordFeedbackType = 'success';
+        saveState();
+        render();
+        showToast('已將 Admin 密碼重設為預設密碼。', 'success');
       }
-    }
 
-    function toggleStorageModal(open) {
-      appState.showStorageModal = Boolean(open);
-      render();
-    }
+      function logoutAdmin() {
+        appState.isAdmin = false;
+        appState.showRecordsModal = false;
+        appState.passwordFeedback = '';
+        if (appState.currentView === 'admin') {
+          appState.currentView = 'years';
+        }
+        saveState();
+        render();
+        showToast('已登出 Admin 權限。', 'info');
+      }
 
-    function toggleTableLogModal(open) {
-      appState.showTableLogModal = Boolean(open);
-      render();
-    }
+      function openRecordsModal() {
+        if (!appState.isAdmin) {
+          openAdminModal('只有 Admin 才能查看表格文件紀錄，請先登入。');
+          return;
+        }
+        appState.showRecordsModal = true;
+        render();
+      }
 
-    /**
-     * 渲染右上角共用 Admin 狀態按鈕
-     */
-    function renderAdminHeaderButton() {
-      if (appState.isAdmin) {
+      function closeRecordsModal() {
+        appState.showRecordsModal = false;
+        render();
+      }
+
+      // =====================================================================
+      // 星期日日程欄位編輯、鎖定、確認與表格文件紀錄操作
+      // =====================================================================
+      function updateSundayField(year, sundayIndex, field, value) {
+        const numYear = parseInt(year, 10);
+        const idx = parseInt(sundayIndex, 10);
+        const validFields = ['topic', 'scripture', 'ppt'];
+        if (!validFields.includes(field)) return;
+
+        const entries = ensureYearSchedule(numYear);
+        const entry = entries[idx];
+        if (!entry) return;
+
+        if (entry.locked && !appState.isAdmin) {
+          showToast('此星期日欄位已由 Admin 鎖定，無法修改。', 'warning');
+          render();
+          return;
+        }
+
+        entry[field] = String(value ?? '');
+        saveState();
+      }
+
+      function handleLockCheckboxClick(event, year, sundayIndex) {
+        if (event) event.preventDefault();
+
+        if (!appState.isAdmin) {
+          openAdminModal('只有 Admin 才能設定或解除「鎖定」，請先登入。');
+          return;
+        }
+
+        const numYear = parseInt(year, 10);
+        const idx = parseInt(sundayIndex, 10);
+        const entries = ensureYearSchedule(numYear);
+        const entry = entries[idx];
+        if (!entry) return;
+
+        entry.locked = !entry.locked;
+        saveState();
+        render();
+        showToast(
+          entry.locked
+            ? `已鎖定 ${entry.date} 星期日欄位。`
+            : `已解除 ${entry.date} 星期日欄位鎖定。`,
+          'info'
+        );
+      }
+
+      function confirmSundayColumn(year, sundayIndex) {
+        const numYear = parseInt(year, 10);
+        const idx = parseInt(sundayIndex, 10);
+        const entries = ensureYearSchedule(numYear);
+        const entry = entries[idx];
+        if (!entry) return false;
+
+        if (entry.locked && !appState.isAdmin) {
+          showToast('此星期日欄位已由 Admin 鎖定，無法確認儲存。', 'warning');
+          return false;
+        }
+
+        const timestamp = getNowTimestamp();
+        entry.confirmed = true;
+        entry.lastConfirmedAt = timestamp;
+
+        const record = {
+          id: `rec_${numYear}_${idx}_${Date.now()}`,
+          year: numYear,
+          sundayIndex: idx,
+          date: entry.date,
+          topic: entry.topic.trim(),
+          scripture: entry.scripture.trim(),
+          ppt: entry.ppt.trim(),
+          locked: Boolean(entry.locked),
+          confirmedAt: timestamp,
+        };
+
+        const existingIndex = appState.exportedTableRows.findIndex(
+          (r) => parseInt(r.year, 10) === numYear && parseInt(r.sundayIndex, 10) === idx
+        );
+
+        if (existingIndex >= 0) {
+          appState.exportedTableRows[existingIndex] = record;
+        } else {
+          appState.exportedTableRows.unshift(record);
+        }
+
+        saveState();
+        render();
+        showToast(`已確認並儲存 ${entry.date} 講道日程至表格文件紀錄。`, 'success');
+        return true;
+      }
+
+      /**
+       * 按下「上傳檔案」時先自動執行該欄「確認」，再前往 upload.html
+       * @param {number} year
+       * @param {number} sundayIndex
+       */
+      function goToUploadPage(year, sundayIndex) {
+        const numYear = parseInt(year, 10);
+        const idx = parseInt(sundayIndex, 10);
+        const entries = ensureYearSchedule(numYear);
+        const entry = entries[idx];
+        if (!entry) return;
+
+        if (entry.locked && !appState.isAdmin) {
+          showToast('此星期日欄位已由 Admin 鎖定，無法操作。', 'warning');
+          return;
+        }
+
+        // 自動默示按下下方的「確認」鍵
+        const confirmedOk = confirmSundayColumn(numYear, idx);
+        if (!confirmedOk) return;
+
+        appState.selectedYear = numYear;
+        saveState();
+
+        const params = new URLSearchParams({
+          year: String(numYear),
+          index: String(idx),
+          date: String(entry.date || ''),
+        });
+        window.location.href = `upload.html?${params.toString()}`;
+      }
+
+      function clearTableRecords() {
+        if (!appState.isAdmin) {
+          openAdminModal('只有 Admin 才能清空表格文件紀錄，請先登入。');
+          return;
+        }
+        if (appState.exportedTableRows.length === 0) {
+          showToast('目前沒有可清空的表格文件紀錄。', 'info');
+          return;
+        }
+        const ok = window.confirm('確定要清空所有表格文件紀錄嗎？');
+        if (!ok) return;
+
+        appState.exportedTableRows = [];
+        saveState();
+        render();
+        showToast('已清空表格文件紀錄。', 'success');
+      }
+
+      function exportTableRecordsCsv() {
+        if (!appState.isAdmin) {
+          openAdminModal('只有 Admin 才能匯出表格文件紀錄，請先登入。');
+          return;
+        }
+        if (appState.exportedTableRows.length === 0) {
+          showToast('目前沒有可匯出的表格文件紀錄。', 'warning');
+          return;
+        }
+
+        const headers = ['年度', '日期', '講題', '經文', 'PPT', '鎖定狀態', '確認時間'];
+        const escapeCsvCell = (val) => {
+          const str = String(val ?? '');
+          return `"${str.replace(/"/g, '""')}"`;
+        };
+
+        const lines = [
+          headers.map(escapeCsvCell).join(','),
+          ...appState.exportedTableRows.map((r) =>
+            [
+              r.year,
+              r.date,
+              r.topic,
+              r.scripture,
+              r.ppt,
+              r.locked ? '已鎖定' : '未鎖定',
+              r.confirmedAt,
+            ]
+              .map(escapeCsvCell)
+              .join(',')
+          ),
+        ];
+
+        const bom = '\uFEFF';
+        const blob = new Blob([bom + lines.join('\r\n')], {
+          type: 'text/csv;charset=utf-8;',
+        });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `少崇講道資訊系統_表格文件紀錄_${getNowTimestamp()
+          .slice(0, 10)
+          .replace(/-/g, '')}.csv`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(url);
+        showToast('已匯出 CSV 表格文件紀錄。', 'success');
+      }
+
+      // =====================================================================
+      // 畫面渲染（Header、年份選擇頁、4列×53欄日程表、Admin管理頁、彈窗）
+      // =====================================================================
+      function renderHeader() {
+        const showBackToYears = appState.currentView === 'schedule' || appState.currentView === 'admin';
+        const isAdminPage = appState.currentView === 'admin';
+
         return `
-          <div class="inline-flex items-center gap-1.5">
-            <button
-              type="button"
-              onclick="toggleAdminModal(true)"
-              class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 transition shadow-2xs"
-              title="管理員密碼與權限設定"
-            >
-              <span>🛡️</span>
-              <span>Admin 已啟用</span>
-            </button>
-            <button
-              type="button"
-              onclick="logoutAdmin()"
-              class="px-2.5 py-2 rounded-xl text-xs font-semibold bg-stone-100 hover:bg-stone-200 text-stone-700 border border-stone-200 transition"
-              title="登出管理員模式"
-            >
-              登出
-            </button>
-          </div>
+          <header class="bg-white border-b border-sanctuary-200 sticky top-0 z-40 shadow-xs">
+            <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3">
+              <div class="flex items-center gap-3 min-w-0">
+                ${
+                  showBackToYears
+                    ? `
+                      <button
+                        type="button"
+                        onclick="goToYearSelection()"
+                        class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs sm:text-sm font-semibold bg-sanctuary-100 hover:bg-sanctuary-200 text-sanctuary-900 border border-sanctuary-200 transition shrink-0"
+                      >
+                        <span>←</span>
+                        <span>返回年份</span>
+                      </button>
+                    `
+                    : ''
+                }
+                <button
+                  type="button"
+                  onclick="goToYearSelection()"
+                  class="flex items-center gap-2.5 text-left focus:outline-none min-w-0"
+                >
+                  <span class="w-9 h-9 rounded-xl bg-sanctuary-700 text-white flex items-center justify-center text-sm font-bold shrink-0 shadow-xs">
+                    少崇
+                  </span>
+                  <span class="text-base sm:text-lg font-bold tracking-tight text-stone-900 truncate">
+                    少崇講道資訊系統
+                  </span>
+                </button>
+              </div>
+
+              <div class="flex items-center gap-2 shrink-0">
+                ${
+                  appState.isAdmin
+                    ? `
+                      <button
+                        type="button"
+                        onclick="openAdminPage()"
+                        class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs sm:text-sm font-semibold border transition ${
+                          isAdminPage
+                            ? 'bg-sanctuary-700 text-white border-sanctuary-700'
+                            : 'bg-sanctuary-50 hover:bg-sanctuary-100 text-sanctuary-900 border-sanctuary-200'
+                        }"
+                      >
+                        <span>Admin 管理頁面</span>
+                      </button>
+                      <button
+                        type="button"
+                        onclick="openRecordsModal()"
+                        class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs sm:text-sm font-semibold bg-vesper-50 hover:bg-vesper-100 text-vesper-800 border border-vesper-200 transition"
+                      >
+                        <span>表格文件紀錄</span>
+                        <span class="px-1.5 py-0.5 text-[11px] rounded-full bg-vesper-700 text-white">
+                          ${appState.exportedTableRows.length}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onclick="logoutAdmin()"
+                        class="px-3 py-1.5 rounded-xl text-xs sm:text-sm font-semibold bg-stone-100 hover:bg-stone-200 text-stone-700 border border-stone-200 transition"
+                      >
+                        登出
+                      </button>
+                    `
+                    : `
+                      <button
+                        type="button"
+                        onclick="openAdminModal()"
+                        class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-semibold bg-sanctuary-700 hover:bg-sanctuary-800 text-white shadow-xs transition"
+                      >
+                        <span>Admin 登入</span>
+                      </button>
+                    `
+                }
+              </div>
+            </div>
+          </header>
         `;
       }
-      return `
-        <button
-          type="button"
-          onclick="toggleAdminModal(true)"
-          class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-stone-100 hover:bg-stone-200 text-stone-800 border border-stone-300 transition"
-        >
-          <span>🔑</span>
-          <span>Admin 登入</span>
-        </button>
-      `;
-    }
 
-    /**
-     * =========================================================================
-     * 畫面渲染函式 (Rendering)
-     * =========================================================================
-     */
-    function render() {
-      const root = document.getElementById('app');
-      if (!root) return;
+      function renderYearSelectionView() {
+        const yearCardsHtml = appState.years
+          .map((yr) => {
+            const entries = ensureYearSchedule(yr);
+            const confirmedCount = entries.filter((e) => e.confirmed).length;
+            const lockedCount = entries.filter((e) => e.locked).length;
+            const canRemove = appState.isAdmin && appState.years.length > 1;
 
-      if (appState.view === 'years') {
-        root.innerHTML = renderYearsHomeView();
-      } else {
-        root.innerHTML = renderScheduleTableView();
-      }
-
-      if (appState.showStorageModal) {
-        root.insertAdjacentHTML('beforeend', renderStorageModal());
-      }
-      if (appState.showTableLogModal) {
-        root.insertAdjacentHTML('beforeend', renderTableLogModal());
-      }
-      if (appState.showAdminModal) {
-        root.insertAdjacentHTML('beforeend', renderAdminModal());
-      }
-      if (appState.showGuideModal) {
-        root.insertAdjacentHTML('beforeend', renderGuideModal());
-      }
-    }
-
-    /**
-     * 渲染年份選擇主頁
-     */
-    function renderYearsHomeView() {
-      const yearCardsHtml = appState.years
-        .map((yr) => {
-          const sundays = appState.schedules[yr] || createYearSundays(yr);
-          const confirmedCount = sundays.filter((s) => Boolean(s.confirmedAt)).length;
-          const lockedCount = sundays.filter((s) => Boolean(s.isLocked)).length;
-          const firstSunday = sundays[0]?.displayDate || `${yr}/01/04`;
-          const lastSunday = sundays[51]?.displayDate || `${yr}/12/27`;
-
-          return `
-            <button
-              type="button"
-              onclick="selectYear(${yr})"
-              class="group text-left bg-white hover:bg-sanctuary-50/70 border border-sanctuary-200 hover:border-sanctuary-600 rounded-2xl p-6 shadow-sm hover:shadow-md transition-all duration-200 flex flex-col justify-between focus:outline-none focus:ring-2 focus:ring-sanctuary-600"
-            >
-              <div>
-                <div class="flex items-center justify-between gap-2 mb-4">
-                  <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-sanctuary-100 text-sanctuary-800 border border-sanctuary-200">
-                    52 個星期日
-                  </span>
-                  <span class="w-9 h-9 rounded-full bg-sanctuary-100 group-hover:bg-sanctuary-700 group-hover:text-white text-sanctuary-700 flex items-center justify-center transition-colors text-base font-bold">
-                    →
-                  </span>
-                </div>
-
-                <div class="text-3xl sm:text-4xl font-bold tracking-tight text-stone-900 mb-1">
-                  ${yr} <span class="text-lg font-medium text-stone-500">年度</span>
-                </div>
-                <p class="text-xs sm:text-sm text-stone-500 mb-5">
-                  星期日範圍：${firstSunday} — ${lastSunday}
-                </p>
-              </div>
-
-              <div class="pt-4 border-t border-sanctuary-100 grid grid-cols-2 gap-3 text-xs">
-                <div class="bg-sanctuary-50 rounded-xl p-2.5">
-                  <div class="text-stone-500">已確認主日</div>
-                  <div class="text-base font-bold text-stone-800 mt-0.5">${confirmedCount} <span class="text-xs font-normal text-stone-400">/ 52</span></div>
-                </div>
-                <div class="bg-vesper-50 rounded-xl p-2.5">
-                  <div class="text-vesper-700">已鎖定主日</div>
-                  <div class="text-base font-bold text-vesper-800 mt-0.5">${lockedCount} <span class="text-xs font-normal text-vesper-600/70">/ 52</span></div>
-                </div>
-              </div>
-            </button>
-          `;
-        })
-        .join('');
-
-      return `
-        <!-- Top Header -->
-        <header class="bg-white border-b border-sanctuary-200 sticky top-0 z-20">
-          <div class="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-3 min-h-16 flex flex-wrap items-center justify-between gap-3">
-            <div class="flex items-center gap-3 min-w-0">
-              <div class="w-10 h-10 rounded-xl bg-sanctuary-700 text-white flex items-center justify-center font-bold text-lg shadow-sm shrink-0">
-                ✝
-              </div>
-              <div class="min-w-0">
-                <h1 class="text-base sm:text-lg font-bold text-stone-900 truncate">
-                  少崇資訊
-                </h1>
-                
-              </div>
-            </div>
-
-            <div class="flex items-center gap-2 flex-wrap">
-              ${renderAdminHeaderButton()}
-              <button
-                type="button"
-                onclick="toggleGuideModal(true)"
-                class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-medium bg-sanctuary-50 hover:bg-sanctuary-100 text-sanctuary-900 border border-sanctuary-200 transition"
-              >
-                <span>🌐</span>
-                <span>發佈與權限指南</span>
-              </button>
-              <button
-                type="button"
-                onclick="toggleStorageModal(true)"
-                class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-medium bg-sanctuary-100 hover:bg-sanctuary-200 text-sanctuary-900 border border-sanctuary-200 transition"
-              >
-                <span>📁</span>
-                <span class="hidden sm:inline">指定儲存位置</span>
-                <span class="px-1.5 py-0.5 rounded-full bg-white text-sanctuary-800 text-xs font-semibold">${appState.storedFiles.length}</span>
-              </button>
-              <button
-                type="button"
-                onclick="toggleTableLogModal(true)"
-                class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-medium bg-vesper-700 hover:bg-vesper-800 text-white transition shadow-sm"
-              >
-                <span>📊</span>
-                <span class="hidden sm:inline">表格文件紀錄</span>
-                <span class="px-1.5 py-0.5 rounded-full bg-white/20 text-white text-xs font-semibold">${appState.exportedTableRows.length}</span>
-              </button>
-            </div>
-          </div>
-        </header>
-
-        <!-- Hero & Year Selection Section -->
-        <main class="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12">
-          <div class="bg-white border border-sanctuary-200 rounded-2xl p-6 sm:p-8 shadow-sm mb-8">
-            <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
-              <div class="max-w-2xl">
-                <span class="inline-block px-3 py-1 rounded-full text-xs font-semibold bg-sanctuary-100 text-sanctuary-800 mb-3">
-                  請選擇年份進入日程表格
-                </span>
-                
-                <p class="text-sm sm:text-base text-stone-600 leading-relaxed">
-                  按入年份後將開啟表格：左側標題列依序為
-                  <strong class="text-stone-900">「日期」</strong>、
-                  <strong class="text-stone-900">「講題」</strong>、
-                  <strong class="text-stone-900">「經文」</strong>、
-                  <strong class="text-stone-900">「PPT」</strong>；
-                  可自由填寫講題、經文與 PPT 文字或上載簡報檔案，並於每欄底部按
-                  <strong class="text-sanctuary-700">「確認」</strong> 儲存至表格文件及指定位置。管理員亦可勾選「鎖定」防止他人修改。
-                </p>
-              </div>
-
-              <!-- Add New Year Form -->
-              <form onsubmit="addCustomYear(event)" class="bg-sanctuary-50 border border-sanctuary-200 rounded-xl p-4 sm:p-5 shrink-0 w-full lg:w-80">
-                <label for="new-year-input" class="block text-xs font-semibold text-stone-700 mb-2">
-                  新增其他年份日程表
-                </label>
-                <div class="flex items-center gap-2">
-                  <input
-                    id="new-year-input"
-                    type="number"
-                    min="1900"
-                    max="2100"
-                    placeholder="例如：2028"
-                    class="flex-1 min-w-0 px-3.5 py-2 rounded-xl bg-white border border-sanctuary-300 text-sm text-stone-900 focus:outline-none focus:ring-2 focus:ring-sanctuary-600"
-                  />
-                  <button
-                    type="submit"
-                    class="px-4 py-2 rounded-xl bg-sanctuary-700 hover:bg-sanctuary-800 text-white text-sm font-semibold transition shrink-0 shadow-sm"
-                  >
-                    新增
-                  </button>
-                </div>
-              </form>
-            </div>
-          </div>
-
-          <!-- Years Grid -->
-          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-            ${yearCardsHtml}
-          </div>
-        </main>
-
-        <!-- Footer -->
-        <footer class="bg-white border-t border-sanctuary-200 py-4 px-4 sm:px-6 text-center text-xs text-stone-500">
-          指定儲存位置：<span class="font-mono text-stone-700">${escapeHtml(appState.targetStoragePath)}</span>
-          · 目前身分：<span class="font-semibold text-stone-700">${appState.isAdmin ? '管理員（Admin）' : '一般訪客／同工'}</span>
-          · <button type="button" onclick="toggleGuideModal(true)" class="underline text-sanctuary-700 hover:text-sanctuary-900 font-medium">查看發佈與權限說明</button>
-        </footer>
-      `;
-    }
-
-    /**
-     * 渲染選定年份的四列 × 五十三欄日程表格視圖
-     */
-    function renderScheduleTableView() {
-      const year = appState.selectedYear;
-      const sundays = appState.schedules[year] || createYearSundays(year);
-      const confirmedCount = sundays.filter((s) => Boolean(s.confirmedAt)).length;
-      const lockedCount = sundays.filter((s) => Boolean(s.isLocked)).length;
-      const isAdmin = Boolean(appState.isAdmin);
-
-      // 建構 52 個星期日欄位
-      const sundayColumnsHtml = sundays
-        .map((item, idx) => {
-                  <div class="text-[10px] text-vesper-700 break-all mt-1 bg-white/90 px-1.5 py-1 rounded border border-vesper-100 space-y-1">
-                    <div>上載位置：${escapeHtml(item.fileRecord.savedPath || getSundayStorageFolder(year, item.isoDate))}</div>
-                    <div class="flex flex-wrap gap-2">
-                      ${
-                        item.fileRecord.driveFileUrl
-                          ? `<a
-                              href="${escapeHtml(item.fileRecord.driveFileUrl)}"
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              class="inline-flex items-center gap-1 font-semibold text-emerald-700 underline hover:text-emerald-900"
-                            >
-                              <span>✓ 開啟已上傳雲端檔案</span>
-                            </a>`
-                          : ''
-                      }
-                      ${
-                        isHttpUrl(getSundayStorageFolder(year, item.isoDate))
-                          ? `<a
-                              href="${escapeHtml(getSundayStorageFolder(year, item.isoDate))}"
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              class="inline-flex items-center gap-1 font-semibold text-vesper-800 underline hover:text-vesper-900"
-                            >
-                              <span>↗ 前往 Google Drive 資料夾</span>
-                            </a>`
-                          : ''
-                      }
-                    </div>
+            return `
+              <div class="group bg-white border border-sanctuary-200 hover:border-sanctuary-600 rounded-2xl p-5 shadow-xs hover:shadow-md transition flex flex-col justify-between gap-4">
+                <div class="flex items-start justify-between gap-2">
+                  <div>
+                    <div class="text-2xl font-bold text-stone-900">${yr} 年</div>
+                    <div class="text-xs text-stone-500 mt-1">全年 52 個星期日</div>
                   </div>
                   ${
-                    isLocked
-                      ? ''
-                      : `<button
+                    canRemove
+                      ? `
+                        <button
                           type="button"
-                          onclick="removeAttachedFile(${idx})"
-                          title="移除檔案"
-                          class="text-rose-600 hover:text-rose-800 font-bold px-1 shrink-0"
+                          onclick="event.stopPropagation(); removeYear(${yr})"
+                          class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition"
                         >
-                          ✕
-                        </button>`
+                          移除
+                        </button>
+                      `
+                      : ''
                   }
                 </div>
-                <div class="text-[10px] text-stone-500 mt-1">
-                  大小：${formatFileSize(item.fileRecord.size)}
+
+                <div class="flex items-center gap-2 text-xs">
+                  <span class="px-2.5 py-1 rounded-full bg-vesper-50 text-vesper-800 border border-vesper-200 font-semibold">
+                    已確認 ${confirmedCount}/52
+                  </span>
+                  <span class="px-2.5 py-1 rounded-full bg-amber-50 text-amber-900 border border-amber-200 font-semibold">
+                    已鎖定 ${lockedCount}/52
+                  </span>
                 </div>
-                <div class="text-[10px] text-vesper-700 break-all mt-1 bg-white/90 px-1.5 py-1 rounded border border-vesper-100 space-y-1">
-                  <div>上載位置：${escapeHtml(getSundayStorageFolder(year, item.isoDate))}</div>
+
+                <button
+                  type="button"
+                  onclick="openYearSchedule(${yr})"
+                  class="w-full py-2.5 px-4 rounded-xl bg-sanctuary-700 hover:bg-sanctuary-800 text-white text-sm font-semibold transition"
+                >
+                  進入 ${yr} 日程表
+                </button>
+              </div>
+            `;
+          })
+          .join('');
+
+        return `
+          <main class="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12">
+            <div class="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4 mb-8">
+              <div>
+                <h1 class="text-2xl sm:text-3xl font-bold tracking-tight text-stone-900">
+                  選擇年份
+                </h1>
+              </div>
+
+              ${
+                appState.isAdmin
+                  ? `
+                    <form onsubmit="addYear(event)" class="flex items-center gap-2">
+                      <input
+                        id="new-year-input"
+                        type="number"
+                        min="1900"
+                        max="2999"
+                        placeholder="新增年份（如 2027）"
+                        class="w-40 sm:w-44 px-3.5 py-2 rounded-xl bg-white border border-sanctuary-300 text-sm text-stone-900 focus:outline-none focus:ring-2 focus:ring-sanctuary-600"
+                      />
+                      <button
+                        type="submit"
+                        class="px-4 py-2 rounded-xl bg-sanctuary-700 hover:bg-sanctuary-800 text-white text-sm font-semibold transition shrink-0"
+                      >
+                        新增年份
+                      </button>
+                    </form>
+                  `
+                  : ''
+              }
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+              ${yearCardsHtml}
+            </div>
+          </main>
+        `;
+      }
+
+      function renderAdminManagementView() {
+        if (!appState.isAdmin) {
+          return renderYearSelectionView();
+        }
+
+        const totalLocked = appState.years.reduce((sum, yr) => {
+          const entries = ensureYearSchedule(yr);
+          return sum + entries.filter((e) => e.locked).length;
+        }, 0);
+
+        const totalConfirmed = appState.years.reduce((sum, yr) => {
+          const entries = ensureYearSchedule(yr);
+          return sum + entries.filter((e) => e.confirmed).length;
+        }, 0);
+
+        const feedbackTone =
+          appState.passwordFeedbackType === 'success'
+            ? 'bg-vesper-50 text-vesper-800 border-vesper-200'
+            : appState.passwordFeedbackType === 'error'
+            ? 'bg-rose-50 text-rose-800 border-rose-200'
+            : appState.passwordFeedbackType === 'warning'
+            ? 'bg-amber-50 text-amber-900 border-amber-200'
+            : 'bg-sanctuary-50 text-sanctuary-900 border-sanctuary-200';
+
+        const yearQuickListHtml = appState.years
+          .map((yr) => {
+            const entries = ensureYearSchedule(yr);
+            const cCount = entries.filter((e) => e.confirmed).length;
+            const lCount = entries.filter((e) => e.locked).length;
+            const canRemove = appState.years.length > 1;
+
+            return `
+              <div class="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-sanctuary-50 border border-sanctuary-200">
+                <div>
+                  <button
+                    type="button"
+                    onclick="openYearSchedule(${yr})"
+                    class="text-sm font-bold text-stone-900 hover:text-sanctuary-700 underline-offset-2 hover:underline"
+                  >
+                    ${yr} 年
+                  </button>
+                  <div class="text-[11px] text-stone-500">
+                    已確認 ${cCount}/52 · 已鎖定 ${lCount}/52
+                  </div>
+                </div>
+                <div class="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onclick="openYearSchedule(${yr})"
+                    class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-white hover:bg-sanctuary-100 text-stone-800 border border-sanctuary-200 transition"
+                  >
+                    開啟日程
+                  </button>
                   ${
-                    isHttpUrl(getSundayStorageFolder(year, item.isoDate))
-                      ? `<a
-                          href="${escapeHtml(getSundayStorageFolder(year, item.isoDate))}"
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          class="inline-flex items-center gap-1 font-semibold text-vesper-800 underline hover:text-vesper-900"
+                    canRemove
+                      ? `
+                        <button
+                          type="button"
+                          onclick="removeYear(${yr})"
+                          class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition"
                         >
-                          <span>↗ 前往 Google Drive 上載此檔案</span>
-                        </a>`
+                          移除年度
+                        </button>
+                      `
                       : ''
                   }
                 </div>
               </div>
-            `
-            : `
-              <div class="mt-2 text-[11px] text-stone-500 space-y-1">
-                <div class="break-all">
-                  上載資料夾：<span class="font-mono text-stone-700">${escapeHtml(
-                    getSundayStorageFolder(year, item.isoDate)
-                  )}</span>
-                </div>
-                ${
-                  isHttpUrl(getSundayStorageFolder(year, item.isoDate))
-                    ? `<a
-                        href="${escapeHtml(getSundayStorageFolder(year, item.isoDate))}"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        class="inline-flex items-center gap-1 text-[11px] font-semibold text-vesper-700 hover:text-vesper-900 underline"
-                      >
-                        <span>↗ 前往 PPT 上載資料夾</span>
-                      </a>`
-                    : ''
-                }
-              </div>
             `;
+          })
+          .join('');
 
-          const disabledAttr = isLocked ? 'disabled' : '';
-          const lockedInputStyle = isLocked
-            ? 'bg-stone-100 text-stone-500 border-stone-200 cursor-not-allowed'
-            : 'bg-white text-stone-800 border-sanctuary-200';
+        return `
+          <main class="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10">
+            <div class="mb-6 flex flex-wrap items-center justify-between gap-4 bg-white border border-sanctuary-200 rounded-2xl p-5 sm:p-6 shadow-xs">
+              <div>
+                <h1 class="text-2xl sm:text-3xl font-bold tracking-tight text-stone-900">
+                  Admin 管理頁面
+                </h1>
+                <p class="text-xs sm:text-sm text-stone-500 mt-1">
+                  管理 Admin 密碼、年度日程、星期日鎖定狀態及表格文件紀錄
+                </p>
+              </div>
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="px-3 py-1 rounded-full text-xs font-semibold bg-vesper-50 text-vesper-800 border border-vesper-200">
+                  已確認 ${totalConfirmed} 週
+                </span>
+                <span class="px-3 py-1 rounded-full text-xs font-semibold bg-amber-50 text-amber-900 border border-amber-200">
+                  已鎖定 ${totalLocked} 週
+                </span>
+                <span class="px-3 py-1 rounded-full text-xs font-semibold bg-sanctuary-100 text-sanctuary-900">
+                  文件紀錄 ${appState.exportedTableRows.length} 筆
+                </span>
+              </div>
+            </div>
 
-          return `
-            <div class="w-64 shrink-0 flex flex-col border-r border-sanctuary-200 ${
-              isLocked ? 'bg-stone-50/80' : 'bg-white'
-            } last:border-r-0">
-             
-              <div class="h-24 p-3 border-b border-sanctuary-200 ${
-                isLocked ? 'bg-rose-50/60' : 'bg-sanctuary-50/90'
-              } flex flex-col justify-between">
-                <div class="flex items-center justify-between gap-1">
-                  <span class="text-[11px] font-semibold text-sanctuary-800 bg-sanctuary-200/70 px-2 py-0.5 rounded-md">
-                    主日 ${item.weekNumber}
-                  </span>
-                  <span id="status-badge-${idx}" class="${statusBadgeClass}">
-                    ${statusBadgeText}
-                  </span>
-                </div>
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <!-- Admin 密碼設定區塊 -->
+              <section class="bg-white border border-sanctuary-200 rounded-2xl p-6 shadow-xs flex flex-col justify-between">
                 <div>
-                  <div class="text-base font-bold text-stone-900 leading-tight">
-                    ${escapeHtml(item.displayDate)}
+                  <div class="flex items-center justify-between gap-2 mb-4">
+                    <h2 class="text-lg font-bold text-stone-900">
+                      設定 Admin 密碼
+                    </h2>
+                    <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-sanctuary-100 text-sanctuary-800">
+                      ${
+                        appState.adminPassword === DEFAULT_ADMIN_PASSWORD
+                          ? '目前使用預設密碼'
+                          : '已自訂密碼'
+                      }
+                    </span>
                   </div>
-                  <div class="text-xs text-stone-500">
-                    ${escapeHtml(item.shortLabel)}（星期日）
-                  </div>
+
+                  <p class="text-xs text-stone-500 mb-4">
+                    預設密碼為「1234」。更新後會立即儲存於此瀏覽器，下次 Admin 登入時須輸入新密碼。
+                  </p>
+
+                  ${
+                    appState.passwordFeedback
+                      ? `
+                        <div class="mb-4 px-3.5 py-2.5 rounded-xl border text-xs font-semibold ${feedbackTone}">
+                          ${escapeHtml(appState.passwordFeedback)}
+                        </div>
+                      `
+                      : ''
+                  }
+
+                  <form onsubmit="updateAdminPassword(event)" class="space-y-3.5">
+                    <div>
+                      <label
+                        for="current-admin-password"
+                        class="block text-xs font-semibold text-stone-700 mb-1"
+                      >
+                        目前 Admin 密碼
+                      </label>
+                      <input
+                        id="current-admin-password"
+                        type="password"
+                        autocomplete="current-password"
+                        placeholder="輸入目前密碼"
+                        class="w-full px-3.5 py-2 rounded-xl border border-sanctuary-300 bg-sanctuary-50/50 focus:bg-white text-sm text-stone-900 focus:outline-none focus:ring-2 focus:ring-sanctuary-600"
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        for="new-admin-password"
+                        class="block text-xs font-semibold text-stone-700 mb-1"
+                      >
+                        新 Admin 密碼
+                      </label>
+                      <input
+                        id="new-admin-password"
+                        type="password"
+                        autocomplete="new-password"
+                        placeholder="輸入新密碼"
+                        class="w-full px-3.5 py-2 rounded-xl border border-sanctuary-300 bg-sanctuary-50/50 focus:bg-white text-sm text-stone-900 focus:outline-none focus:ring-2 focus:ring-sanctuary-600"
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        for="confirm-admin-password"
+                        class="block text-xs font-semibold text-stone-700 mb-1"
+                      >
+                        確認新 Admin 密碼
+                      </label>
+                      <input
+                        id="confirm-admin-password"
+                        type="password"
+                        autocomplete="new-password"
+                        placeholder="再次輸入新密碼"
+                        class="w-full px-3.5 py-2 rounded-xl border border-sanctuary-300 bg-sanctuary-50/50 focus:bg-white text-sm text-stone-900 focus:outline-none focus:ring-2 focus:ring-sanctuary-600"
+                      />
+                    </div>
+
+                    <div class="pt-2 flex flex-wrap items-center gap-2">
+                      <button
+                        type="submit"
+                        class="px-4 py-2 rounded-xl text-sm font-semibold bg-sanctuary-700 hover:bg-sanctuary-800 text-white transition"
+                      >
+                        儲存新密碼
+                      </button>
+                      <button
+                        type="button"
+                        onclick="resetAdminPasswordToDefault()"
+                        class="px-4 py-2 rounded-xl text-sm font-semibold bg-stone-100 hover:bg-stone-200 text-stone-700 border border-stone-200 transition"
+                      >
+                        重設為預設密碼
+                      </button>
+                    </div>
+                  </form>
                 </div>
-              </div>
+              </section>
 
-              
-              <div class="h-32 p-3 border-b border-sanctuary-200 flex flex-col">
-                <label for="topic-input-${idx}" class="text-[11px] font-semibold text-stone-500 mb-1 flex items-center justify-between">
-                  <span>講題</span>
-                  <span class="text-[10px] text-stone-400">${isLocked ? '已鎖定' : '自由填寫'}</span>
-                </label>
-                <textarea
-                  id="topic-input-${idx}"
-                  rows="3"
-                  ${disabledAttr}
-                  placeholder="${isLocked ? '已由管理員鎖定，無法編輯' : '輸入主日講題...'}"
-                  oninput="handleFieldInput(${idx}, 'topic', this.value)"
-                  class="flex-1 w-full resize-none rounded-lg border ${lockedInputStyle} focus:border-sanctuary-600 focus:ring-2 focus:ring-sanctuary-600/20 px-2.5 py-1.5 text-sm placeholder:text-stone-400 focus:outline-none transition"
-                >${escapeHtml(item.topic)}</textarea>
-              </div>
-
-              
-              <div class="h-28 p-3 border-b border-sanctuary-200 flex flex-col">
-                <label for="scripture-input-${idx}" class="text-[11px] font-semibold text-stone-500 mb-1 flex items-center justify-between">
-                  <span>經文</span>
-                  <span class="text-[10px] text-stone-400">${isLocked ? '已鎖定' : '自由填寫'}</span>
-                </label>
-                <textarea
-                  id="scripture-input-${idx}"
-                  rows="2"
-                  ${disabledAttr}
-                  placeholder="${isLocked ? '已鎖定' : '例如：約翰福音 3:16-17'}"
-                  oninput="handleFieldInput(${idx}, 'scripture', this.value)"
-                  class="flex-1 w-full resize-none rounded-lg border ${lockedInputStyle} focus:border-sanctuary-600 focus:ring-2 focus:ring-sanctuary-600/20 px-2.5 py-1.5 text-sm placeholder:text-stone-400 focus:outline-none transition"
-                >${escapeHtml(item.scripture)}</textarea>
-              </div>
-
-              
-              <div class="min-h-[13.5rem] p-3 border-b border-sanctuary-200 flex flex-col justify-between ${
-                isLocked ? 'bg-stone-100/60' : 'bg-stone-50/40'
-              }">
+              <!-- 年度管理與表格文件紀錄快捷區 -->
+              <section class="bg-white border border-sanctuary-200 rounded-2xl p-6 shadow-xs flex flex-col justify-between gap-5">
                 <div>
-                  <div class="flex items-center justify-between gap-1 mb-1.5">
-                    <label for="ppt-text-input-${idx}" class="text-[11px] font-semibold text-vesper-800">
-                      PPT（文字 / 檔案）
+                  <div class="flex items-center justify-between gap-2 mb-4">
+                    <h2 class="text-lg font-bold text-stone-900">
+                      年度管理與表格文件紀錄
+                    </h2>
+                    <button
+                      type="button"
+                      onclick="openRecordsModal()"
+                      class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-vesper-700 hover:bg-vesper-800 text-white transition"
+                    >
+                      查看表格文件紀錄 (${appState.exportedTableRows.length})
+                    </button>
+                  </div>
+
+                  <form
+                    onsubmit="addYear(event)"
+                    class="bg-sanctuary-50 border border-sanctuary-200 rounded-xl p-3.5 mb-4"
+                  >
+                    <label
+                      for="new-year-input"
+                      class="block text-xs font-semibold text-sanctuary-900 mb-1.5"
+                    >
+                      新增年份
                     </label>
-                    ${
-                      isLocked
-                        ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-stone-200 text-stone-600">
-                            🔒 已停用上載
-                          </span>`
-                        : `<label
-                            for="ppt-file-input-${idx}"
-                            class="cursor-pointer inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold bg-vesper-700 hover:bg-vesper-800 text-white transition shadow-2xs"
-                          >
-                            <span>⬆ 上載檔案</span>
-                          </label>
-                          <input
-                            id="ppt-file-input-${idx}"
-                            type="file"
-                            accept=".ppt,.pptx,.pdf,.key,.odp,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/pdf,*/*"
-                            onchange="handlePptFileUpload(${idx}, this)"
-                            class="hidden"
-                          />`
-                    }
+                    <div class="flex items-center gap-2">
+                      <input
+                        id="new-year-input"
+                        type="number"
+                        min="1900"
+                        max="2999"
+                        placeholder="例如：2027"
+                        class="flex-1 min-w-0 px-3 py-2 rounded-xl bg-white border border-sanctuary-200 text-sm text-stone-900 focus:outline-none focus:ring-2 focus:ring-sanctuary-600"
+                      />
+                      <button
+                        type="submit"
+                        class="px-4 py-2 rounded-xl bg-sanctuary-700 hover:bg-sanctuary-800 text-white text-sm font-semibold transition shrink-0"
+                      >
+                        新增年份
+                      </button>
+                    </div>
+                  </form>
+
+                  <div class="space-y-2 max-h-60 overflow-y-auto pr-1">
+                    ${yearQuickListHtml}
                   </div>
-
-                  <input
-                    id="ppt-text-input-${idx}"
-                    type="text"
-                    ${disabledAttr}
-                    value="${escapeHtml(item.pptText)}"
-                    placeholder="${isLocked ? '已鎖定，無法修改' : '輸入 PPT 備註、連結或版本說明...'}"
-                    oninput="handleFieldInput(${idx}, 'pptText', this.value)"
-                    class="w-full rounded-lg border ${lockedInputStyle} focus:border-vesper-600 focus:ring-2 focus:ring-vesper-600/20 px-2.5 py-1.5 text-xs sm:text-sm placeholder:text-stone-400 focus:outline-none transition"
-                  />
-
-                  ${filePreviewHtml}
                 </div>
-              </div>
+              </section>
+            </div>
+          </main>
+        `;
+      }
 
-              
-              <div class="p-3 bg-sanctuary-50/70 flex flex-col gap-2">
-                <div class="flex items-center gap-2">
+      function renderScheduleTableView() {
+        const year = appState.selectedYear;
+        const entries = ensureYearSchedule(year);
+        const confirmedCount = entries.filter((e) => e.confirmed).length;
+        const lockedCount = entries.filter((e) => e.locked).length;
+
+        // 52 個星期日欄位（第 2 至第 53 欄）
+        const sundayColumnsHtml = entries
+          .map((entry, idx) => {
+            const isLocked = Boolean(entry.locked);
+            const isReadOnlyForUser = isLocked && !appState.isAdmin;
+
+            const headerTone = isLocked
+              ? 'bg-amber-50/90 border-amber-200'
+              : entry.confirmed
+              ? 'bg-vesper-50/80 border-vesper-200'
+              : 'bg-sanctuary-50 border-sanctuary-200';
+
+            const dateBadgeTone = isLocked
+              ? 'bg-amber-100 text-amber-900 border-amber-200'
+              : entry.confirmed
+              ? 'bg-vesper-100 text-vesper-800 border-vesper-200'
+              : 'bg-white text-stone-800 border-sanctuary-200';
+
+            const confirmBtnClass = isReadOnlyForUser
+              ? 'bg-stone-200 text-stone-400 cursor-not-allowed'
+              : entry.confirmed
+              ? 'bg-vesper-700 hover:bg-vesper-800 text-white'
+              : 'bg-sanctuary-700 hover:bg-sanctuary-800 text-white';
+
+            return `
+              <div class="w-56 sm:w-60 shrink-0 flex flex-col border-r border-sanctuary-200 bg-white">
+                <!-- 第一列：日期 -->
+                <div class="h-20 px-3.5 py-2.5 border-b border-sanctuary-200 ${headerTone} flex flex-col justify-between">
+                  <div class="flex items-center justify-between gap-1">
+                    <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold border ${dateBadgeTone}">
+                      ${escapeHtml(entry.date)}
+                    </span>
+                    <span class="text-[11px] font-medium ${
+                      isLocked
+                        ? 'text-amber-800'
+                        : entry.confirmed
+                        ? 'text-vesper-700'
+                        : 'text-stone-400'
+                    }">
+                      ${isLocked ? '已鎖定' : entry.confirmed ? '已確認' : '待確認'}
+                    </span>
+                  </div>
+                  <div class="text-[11px] text-stone-500 truncate">
+                    ${entry.lastConfirmedAt ? `確認：${escapeHtml(entry.lastConfirmedAt)}` : '尚未確認'}
+                  </div>
+                </div>
+
+                <!-- 第二列：講題 -->
+                <div class="h-24 p-3 border-b border-sanctuary-200 flex items-center">
+                  <input
+                    type="text"
+                    value="${escapeHtml(entry.topic)}"
+                    ${isReadOnlyForUser ? 'readonly disabled' : ''}
+                    placeholder="輸入講題"
+                    oninput="updateSundayField(${year}, ${idx}, 'topic', this.value)"
+                    aria-label="${escapeHtml(entry.date)} 講題"
+                    class="w-full px-3 py-2 rounded-xl border text-sm transition focus:outline-none ${
+                      isReadOnlyForUser
+                        ? 'bg-stone-100 text-stone-500 border-stone-200 cursor-not-allowed'
+                        : 'bg-sanctuary-50/50 focus:bg-white text-stone-900 border-sanctuary-200 focus:ring-2 focus:ring-sanctuary-600'
+                    }"
+                  />
+                </div>
+
+                <!-- 第三列：經文 -->
+                <div class="h-24 p-3 border-b border-sanctuary-200 flex items-center">
+                  <input
+                    type="text"
+                    value="${escapeHtml(entry.scripture)}"
+                    ${isReadOnlyForUser ? 'readonly disabled' : ''}
+                    placeholder="輸入經文"
+                    oninput="updateSundayField(${year}, ${idx}, 'scripture', this.value)"
+                    aria-label="${escapeHtml(entry.date)} 經文"
+                    class="w-full px-3 py-2 rounded-xl border text-sm transition focus:outline-none ${
+                      isReadOnlyForUser
+                        ? 'bg-stone-100 text-stone-500 border-stone-200 cursor-not-allowed'
+                        : 'bg-sanctuary-50/50 focus:bg-white text-stone-900 border-sanctuary-200 focus:ring-2 focus:ring-sanctuary-600'
+                    }"
+                  />
+                </div>
+
+                <!-- 第四列：PPT -->
+                <div class="h-24 p-2.5 border-b border-sanctuary-200 flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value="${escapeHtml(entry.ppt)}"
+                    ${isReadOnlyForUser ? 'readonly disabled' : ''}
+                    placeholder="輸入PPT 連結"
+                    oninput="updateSundayField(${year}, ${idx}, 'ppt', this.value)"
+                    aria-label="${escapeHtml(entry.date)} PPT"
+                    class="flex-1 min-w-0 px-2.5 py-2 rounded-xl border text-xs sm:text-sm transition focus:outline-none ${
+                      isReadOnlyForUser
+                        ? 'bg-stone-100 text-stone-500 border-stone-200 cursor-not-allowed'
+                        : 'bg-sanctuary-50/50 focus:bg-white text-stone-900 border-sanctuary-200 focus:ring-2 focus:ring-sanctuary-600'
+                    }"
+                  />
                   <button
                     type="button"
-                    ${disabledAttr}
-                    onclick="confirmSundayColumn(${idx})"
-                    class="flex-1 py-2.5 px-3 rounded-xl font-semibold text-sm flex items-center justify-center gap-1.5 transition shadow-2xs ${
-                      isLocked
-                        ? 'bg-stone-300 text-stone-500 cursor-not-allowed'
-                        : 'text-white bg-sanctuary-700 hover:bg-sanctuary-800 active:scale-[0.99] cursor-pointer'
+                    ${isReadOnlyForUser ? 'disabled' : ''}
+                    onclick="goToUploadPage(${year}, ${idx})"
+                    class="px-2.5 py-2 rounded-xl text-xs font-semibold border transition shrink-0 ${
+                      isReadOnlyForUser
+                        ? 'bg-stone-100 text-stone-400 border-stone-200 cursor-not-allowed'
+                        : 'bg-vesper-50 hover:bg-vesper-100 text-vesper-800 border-vesper-200'
                     }"
                   >
-                    <span>${isLocked ? '🔒' : '✓'}</span>
-                    <span>${isLocked ? '已鎖定' : '確認'}</span>
+                    上傳檔案
+                  </button>
+                </div>
+
+                <!-- 每欄底部：確認按鈕與 Admin 鎖定選項並排 -->
+                <div class="px-3 py-3 bg-sanctuary-50/60 flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    ${isReadOnlyForUser ? 'disabled' : ''}
+                    onclick="confirmSundayColumn(${year}, ${idx})"
+                    class="flex-1 py-2 px-3 rounded-xl text-xs sm:text-sm font-semibold transition shadow-2xs ${confirmBtnClass}"
+                  >
+                    確認
                   </button>
 
-                  
                   <label
-                    for="lock-checkbox-${idx}"
-                    onclick="handleNonAdminLockClick(event)"
-                    title="${
-                      isAdmin
-                        ? isLocked
-                          ? '管理員：點擊取消勾選即可解除鎖定'
-                          : '管理員：勾選鎖定此星期日，防止他人修改'
-                        : '只有管理員（Admin）才能勾選或取消鎖定，點擊可登入 Admin'
-                    }"
-                    class="inline-flex items-center gap-1.5 px-2.5 py-2.5 rounded-xl border text-xs font-semibold select-none transition ${
-                      isAdmin
-                        ? isLocked
-                          ? 'bg-rose-100 border-rose-300 text-rose-900 cursor-pointer hover:bg-rose-200'
-                          : 'bg-white border-sanctuary-300 text-stone-800 cursor-pointer hover:bg-sanctuary-100'
-                        : 'bg-stone-100 border-stone-200 text-stone-500 cursor-pointer hover:bg-stone-200/70'
+                    class="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl border text-xs font-semibold select-none transition ${
+                      appState.isAdmin
+                        ? 'bg-white hover:bg-amber-50 text-stone-800 border-sanctuary-300 cursor-pointer'
+                        : 'bg-stone-100 hover:bg-amber-50/70 text-stone-600 border-stone-200 cursor-pointer'
                     }"
                   >
                     <input
-                      id="lock-checkbox-${idx}"
                       type="checkbox"
                       ${isLocked ? 'checked' : ''}
-                      ${isAdmin ? '' : 'disabled'}
-                      onchange="toggleSundayLock(${idx}, this.checked)"
-                      class="w-4 h-4 rounded accent-rose-700 ${isAdmin ? 'cursor-pointer' : 'cursor-not-allowed'}"
+                      onclick="handleLockCheckboxClick(event, ${year}, ${idx})"
+                      class="w-4 h-4 rounded accent-amber-700 cursor-pointer"
                     />
                     <span>鎖定</span>
                   </label>
                 </div>
-
-                <div class="text-[10px] text-center text-stone-500 truncate" title="${
-                  isLocked
-                    ? '此星期日已由管理員鎖定，一般訪客無法修改'
-                    : item.confirmedAt
-                    ? '最後確認：' + item.confirmedAt
-                    : '尚未確認儲存'
-                }">
-                  ${
-                    isLocked
-                      ? isAdmin
-                        ? '管理員已鎖定（取消勾選「鎖定」即可編輯）'
-                        : '🔒 已鎖定（需 Admin 權限才能解鎖）'
-                      : item.confirmedAt
-                      ? `已確認：${escapeHtml(item.confirmedAt)}`
-                      : '按「確認」寫入表格文件與指定位置'
-                  }
-                </div>
               </div>
-            </div>
-          `;
-        })
-        .join('');
+            `;
+          })
+          .join('');
 
-      return `
-        <!-- Top Navigation & Toolbar -->
-        <header class="bg-white border-b border-sanctuary-200 sticky top-0 z-30 shadow-2xs">
-          <div class="max-w-[1600px] mx-auto px-3 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
-            <!-- Left: Back to Years + Year Title -->
-            <div class="flex items-center gap-2.5 sm:gap-3 min-w-0">
-              <button
-                type="button"
-                onclick="goToYearsHome()"
-                class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-sanctuary-100 hover:bg-sanctuary-200 text-stone-800 border border-sanctuary-200 transition shrink-0"
-              >
-                <span>←</span>
-                <span>返回年份</span>
-              </button>
-
-              <div class="min-w-0">
-                <div class="flex items-center gap-2 flex-wrap">
-                  <h1 class="text-base sm:text-xl font-bold text-stone-900">
-                    ${year} 年主日講道及 PPT 日程表
-                  </h1>
-                  
-                </div>
-                <p class="text-[11px] sm:text-xs text-stone-500 truncate">
-                  已確認 ${confirmedCount} / 52 個星期日 · 已鎖定 ${lockedCount} 個星期日 · ${
-                    isAdmin ? '目前為管理員（Admin）模式' : '目前為一般訪客／同工模式'
-                  }
-                </p>
+        return `
+          <main class="flex-1 max-w-full w-full mx-auto px-3 sm:px-6 lg:px-8 py-6 sm:py-8 flex flex-col">
+            <div class="max-w-7xl w-full mx-auto mb-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-white border border-sanctuary-200 rounded-2xl p-4 sm:p-5 shadow-xs">
+              <div class="flex flex-wrap items-center gap-3">
+                <h1 class="text-xl sm:text-2xl font-bold text-stone-900">
+                  ${year} 年度日程表
+                </h1>
+                <span class="px-3 py-1 rounded-full text-xs font-semibold bg-sanctuary-100 text-sanctuary-800">
+                  52 個星期日 · 4 列 × 53 欄
+                </span>
+                <span class="px-3 py-1 rounded-full text-xs font-semibold bg-vesper-50 text-vesper-800 border border-vesper-200">
+                  已確認 ${confirmedCount} / 52
+                </span>
+                <span class="px-3 py-1 rounded-full text-xs font-semibold bg-amber-50 text-amber-900 border border-amber-200">
+                  已鎖定 ${lockedCount} / 52
+                </span>
               </div>
-            </div>
 
-            <!-- Right: Admin + Year Switcher + Guide + Storage + Export -->
-            <div class="flex items-center gap-2 flex-wrap">
-              ${renderAdminHeaderButton()}
-
-              <label for="header-year-select" class="sr-only">切換年份</label>
-              <select
-                id="header-year-select"
-                onchange="selectYear(this.value)"
-                class="px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-white border border-sanctuary-300 text-stone-800 focus:outline-none focus:ring-2 focus:ring-sanctuary-600"
-              >
-                ${appState.years
-                  .map(
-                    (yr) => `<option value="${yr}" ${yr === year ? 'selected' : ''}>${yr} 年</option>`
-                  )
-                  .join('')}
-              </select>
-
-              <button
-                type="button"
-                onclick="toggleGuideModal(true)"
-                class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-sanctuary-50 hover:bg-sanctuary-100 text-sanctuary-900 border border-sanctuary-200 transition"
-              >
-                <span>🌐</span>
-                <span class="hidden md:inline">發佈與權限</span>
-              </button>
-
-              /** <button
-                type="button"
-                onclick="toggleStorageModal(true)"
-                class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-sanctuary-100 hover:bg-sanctuary-200 text-sanctuary-900 border border-sanctuary-200 transition"
-              >
-                <span>📁</span>
-                <span class="hidden md:inline">指定儲存位置</span>
-              </button> */
-
-              <button
-                type="button"
-                onclick="toggleTableLogModal(true)"
-                class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-vesper-50 hover:bg-vesper-100 text-vesper-800 border border-vesper-200 transition"
-              >
-                <span>📄</span>
-                <span>表格文件 (${appState.exportedTableRows.filter((r) => r.year === year).length})</span>
-              </button>
-
-              <button
-                type="button"
-                onclick="exportTableFile()"
-                class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-emerald-700 hover:bg-emerald-800 text-white transition shadow-2xs"
-              >
-                <span>⬇</span>
-                <span>匯出表格文件</span>
-              </button>
-            </div>
-          </div>
-
-          <!-- Designated Storage Path Bar -->
-          <div class="bg-sanctuary-50 border-t border-sanctuary-200/80 px-3 sm:px-6 py-2">
-            <div class="max-w-[1600px] mx-auto flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 text-xs text-stone-600">
-              <div class="flex items-center gap-2 min-w-0 flex-wrap">
-                <span class="font-semibold text-sanctuary-800 shrink-0">PPT 上載資料夾：</span>
-                <code class="font-mono bg-white px-2 py-0.5 rounded border border-sanctuary-200 text-stone-800 truncate max-w-xs sm:max-w-md">
-                  ${escapeHtml(appState.targetStoragePath)}
-                </code>
+              <div class="flex items-center gap-2">
                 ${
-                  isHttpUrl(appState.targetStoragePath)
-                    ? `<a
-                        href="${escapeHtml(appState.targetStoragePath)}"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-vesper-700 hover:bg-vesper-800 text-white font-semibold shrink-0 transition"
+                  appState.years.length > 1
+                    ? `
+                      <label for="quick-year-select" class="text-xs font-medium text-stone-500">
+                        切換年份
+                      </label>
+                      <select
+                        id="quick-year-select"
+                        onchange="openYearSchedule(this.value)"
+                        class="px-3 py-1.5 rounded-xl border border-sanctuary-200 bg-sanctuary-50 text-sm font-semibold text-stone-800 focus:outline-none focus:ring-2 focus:ring-sanctuary-600"
                       >
-                        <span>↗ 前往 PPT 上載資料夾</span>
-                      </a>`
+                        ${appState.years
+                          .map(
+                            (y) =>
+                              `<option value="${y}" ${y === year ? 'selected' : ''}>${y} 年</option>`
+                          )
+                          .join('')}
+                      </select>
+                    `
                     : ''
                 }
-                <button
-                  type="button"
-                  onclick="copyTextToClipboard('${escapeHtml(appState.targetStoragePath)}', 'PPT 上載資料夾連結')"
-                  class="text-sanctuary-700 hover:underline font-medium shrink-0"
-                >
-                  複製連結
-                </button>
-              </div>
-              <div class="text-[11px] text-stone-500">
-                ${
-                  isAdmin
-                    ? '管理員模式已開啟：可勾選或取消勾選各星期日底部的「鎖定」。'
-                    : '左右滑動瀏覽 52 個星期日；點擊「鎖定」可登入 Admin 管理鎖定狀態。'
-                }
               </div>
             </div>
-          </div>
-        </header>
 
-        <!-- 四列 × 五十三欄 Schedule Table Container -->
-        <main class="flex-1 max-w-[1600px] w-full mx-auto px-3 sm:px-6 py-5 flex flex-col">
-          <div class="bg-white border border-sanctuary-200 rounded-2xl shadow-2xs overflow-hidden flex-1 flex flex-col">
-            <div class="schedule-scroll overflow-x-auto flex-1">
-              <div class="inline-flex min-w-full align-top">
-                <!-- 首欄（固定列標題欄）：四列分別為「日期」、「講題」、「經文」、「PPT」及確認/鎖定列 -->
-                <div class="w-28 sm:w-36 shrink-0 sticky left-0 z-20 bg-sanctuary-100 border-r-2 border-sanctuary-300 flex flex-col shadow-[2px_0_8px_rgba(0,0,0,0.04)]">
-                  <!-- 日期列標題 -->
-                  <div class="h-24 p-3 border-b border-sanctuary-200 bg-sanctuary-200/70 flex flex-col justify-center">
-                    <span class="text-[10px] font-semibold uppercase tracking-wider text-sanctuary-800">日期列</span>
-                    <span class="text-base sm:text-lg font-bold text-stone-900 mt-0.5">日期</span>
-                    <span class="text-[11px] text-stone-600">52 個星期日</span>
+            <!-- 4 列 × 53 欄橫向捲動表格 -->
+            <div class="max-w-7xl w-full mx-auto bg-white border border-sanctuary-200 rounded-2xl shadow-xs overflow-hidden">
+              <div class="schedule-scroll overflow-x-auto flex">
+                <!-- 第一欄：依序顯示 日期、講題、經文、PPT -->
+                <div class="w-28 sm:w-36 shrink-0 sticky-first-col-header bg-sanctuary-100 border-r-2 border-sanctuary-300 flex flex-col shadow-xs">
+                  <div class="h-20 px-3 sm:px-4 border-b border-sanctuary-200 bg-sanctuary-800 text-white flex items-center justify-between">
+                    <span class="text-sm font-bold tracking-wide">${ROW_LABELS[0]}</span>
+                    <span class="text-[11px] text-sanctuary-200">52 週</span>
                   </div>
-
-                  <!-- 講題列標題 -->
-                  <div class="h-32 p-3 border-b border-sanctuary-200 flex flex-col justify-center">
-                    <span class="text-[10px] font-semibold uppercase tracking-wider text-stone-500">講題列</span>
-                    <span class="text-base sm:text-lg font-bold text-stone-900 mt-0.5">講題</span>
-                    <span class="text-[11px] text-stone-500">自由填寫</span>
+                  <div class="h-24 px-3 sm:px-4 border-b border-sanctuary-200 flex items-center font-bold text-sm text-stone-900 bg-sanctuary-50">
+                    ${ROW_LABELS[1]}
                   </div>
-
-                  <!-- 經文列標題 -->
-                  <div class="h-28 p-3 border-b border-sanctuary-200 flex flex-col justify-center">
-                    <span class="text-[10px] font-semibold uppercase tracking-wider text-stone-500">經文列</span>
-                    <span class="text-base sm:text-lg font-bold text-stone-900 mt-0.5">經文</span>
-                    <span class="text-[11px] text-stone-500">自由填寫</span>
+                  <div class="h-24 px-3 sm:px-4 border-b border-sanctuary-200 flex items-center font-bold text-sm text-stone-900 bg-sanctuary-100/70">
+                    ${ROW_LABELS[2]}
                   </div>
-
-                  <!-- PPT 列標題 -->
-                  <div class="min-h-[13.5rem] p-3 border-b border-sanctuary-200 bg-vesper-50/70 flex flex-col justify-center">
-                    <span class="text-[10px] font-semibold uppercase tracking-wider text-vesper-700">PPT 列</span>
-                    <span class="text-base sm:text-lg font-bold text-vesper-800 mt-0.5">PPT</span>
-                    <span class="text-[11px] text-stone-600 mt-0.5">上載檔案或輸入文字</span>
+                  <div class="h-24 px-3 sm:px-4 border-b border-sanctuary-200 flex items-center font-bold text-sm text-stone-900 bg-sanctuary-50">
+                    ${ROW_LABELS[3]}
                   </div>
-
-                  <!-- 每欄尾端確認與鎖定列標題 -->
-                  <div class="p-3 bg-sanctuary-200/50 flex flex-col justify-center flex-1 min-h-[5.25rem]">
-                    <span class="text-xs sm:text-sm font-bold text-sanctuary-900">確認與鎖定</span>
-                    <span class="text-[10px] text-stone-600 mt-0.5 leading-snug">
-                      存入表格文件；鎖定限 Admin
-                    </span>
+                  <div class="px-3 sm:px-4 py-3 bg-sanctuary-100 flex items-center text-xs font-semibold text-sanctuary-900">
+                    操作狀態
                   </div>
                 </div>
 
-                <!-- 其餘五十二個星期日欄位 -->
+                <!-- 第二欄至第五十三欄：52 個星期日 -->
                 ${sundayColumnsHtml}
               </div>
             </div>
-          </div>
-        </main>
-      `;
-    }
-
-    /**
-     * 更新「指定儲存位置」與「Google Apps Script 上傳網址」
-     */
-    function updateTargetStoragePath(event) {
-      event.preventDefault();
-      const input = document.getElementById('storage-path-input');
-      const scriptInput = document.getElementById('apps-script-url-input');
-      if (!input) return;
-      const normalized = normalizeStoragePath(input.value);
-      appState.targetStoragePath = normalized;
-      if (scriptInput) {
-        appState.appsScriptUrl = scriptInput.value.trim();
+          </main>
+        `;
       }
 
-      appState.storedFiles = appState.storedFiles.map((f) => {
-        const folder = getSundayStorageFolder(f.year, f.isoDate);
-        return {
-          ...f,
-          savedFolder: folder,
-          savedPath: f.driveFileUrl || (isHttpUrl(folder) ? folder : `${folder}${f.name}`),
-        };
-      });
+      function renderAdminModal() {
+        if (!appState.showAdminModal) return '';
 
-      appState.exportedTableRows = appState.exportedTableRows.map((r) => {
-        if (!r.fileName) return r;
-        const iso = r.date.replace(/\//g, '-');
-        const folder = getSundayStorageFolder(r.year, iso);
-        return {
-          ...r,
-          storagePath: isHttpUrl(folder) ? folder : `${folder}${r.fileName}`,
-        };
-      });
-
-      saveState();
-      render();
-      showToast('已更新指定儲存位置及 Apps Script 上傳設定。', 'success');
-    }
-            </div>
-          </div>
-        </div>
-      `;
-    }
-
-    /**
-     * 渲染「發佈網站與限制 Admin 權限」指南視窗
-     */
-    function renderGuideModal() {
-      return `
-        <div class="fixed inset-0 z-50 bg-stone-900/50 backdrop-blur-2xs flex items-center justify-center p-4 animate-fade-in">
-          <div class="bg-white border border-sanctuary-200 rounded-2xl shadow-xl max-w-2xl w-full max-h-[88vh] flex flex-col overflow-hidden">
-            <div class="px-5 py-4 border-b border-sanctuary-200 flex items-center justify-between bg-sanctuary-50">
-              <div>
-                <h3 class="text-lg font-bold text-stone-900">如何發佈網站連結及限制 Admin 權限？</h3>
-                <p class="text-xs text-stone-500">供會眾／同工共用連結與保護管理員鎖定權限的實務做法</p>
+        return `
+          <div
+            class="fixed inset-0 z-50 bg-stone-900/50 backdrop-blur-2xs flex items-center justify-center p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="admin-modal-title"
+          >
+            <div class="bg-white border border-sanctuary-200 rounded-2xl max-w-md w-full p-6 shadow-xl">
+              <div class="flex items-center justify-between gap-3 mb-4">
+                <h2 id="admin-modal-title" class="text-lg font-bold text-stone-900">
+                  Admin 登入
+                </h2>
+                <button
+                  type="button"
+                  onclick="closeAdminModal()"
+                  aria-label="關閉視窗"
+                  class="w-8 h-8 rounded-lg text-stone-500 hover:bg-stone-100 hover:text-stone-800 flex items-center justify-center text-lg"
+                >
+                  &times;
+                </button>
               </div>
-              <button
-                type="button"
-                onclick="toggleGuideModal(false)"
-                class="w-8 h-8 rounded-lg hover:bg-sanctuary-200 text-stone-600 font-bold flex items-center justify-center transition"
-              >
-                ✕
-              </button>
-            </div>
 
-            <div class="p-5 overflow-y-auto space-y-5 text-xs sm:text-sm text-stone-700 leading-relaxed">
-              <section class="bg-sanctuary-50 border border-sanctuary-200 rounded-xl p-4 space-y-2">
-                <h4 class="text-sm sm:text-base font-bold text-stone-900">一、如何發佈讓任何收到連結的人使用？</h4>
-                <ol class="list-decimal pl-5 space-y-1.5">
-                  <li>
-                    <strong>靜態網站託管（免費且簡單）：</strong>
-                    將此單一 <code class="font-mono bg-white px-1.5 py-0.5 rounded border border-sanctuary-200">index.html</code> 檔案上傳至 <strong>GitHub Pages</strong>（於儲存庫設定開啟 Pages 並選擇分支與根目錄），即可取得公開網址連結，任何收到連結的人都能在手機或電腦開啟使用。
-                  </li>
-                  <li>
-                    <strong>Google Drive PPT 上載資料夾：</strong>
-                    系統已預設指定 PPT 上載資料夾為
-                    <a
-                      href="${escapeHtml(DEFAULT_DRIVE_FOLDER_URL)}"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      class="font-semibold text-vesper-700 underline hover:text-vesper-900 break-all"
-                    >
-                      ${escapeHtml(DEFAULT_DRIVE_FOLDER_URL)}
-                    </a>。
-                    請注意：純瀏覽器靜態網頁在未串接 OAuth 或雲端 API 前，無法直接把本機檔案自動推送寫入私人 Google Drive 資料夾；在網頁選擇檔案後，系統會記錄檔名與資料夾連結，請點擊「前往 PPT 上載資料夾」於 Google Drive 中完成實際檔案上載。
-                  </li>
-                </ol>
-              </section>
-
-              <section class="bg-vesper-50 border border-vesper-200 rounded-xl p-4 space-y-2">
-                <h4 class="text-sm sm:text-base font-bold text-vesper-800">二、如何限制只有您擁有 Admin 權限？</h4>
-                <ol class="list-decimal pl-5 space-y-1.5">
-                  <li>
-                    <strong>前端密碼與鎖定保護（目前已內建）：</strong>
-                    一般人打開網站時不會看到「鎖定」操作權限；只有點擊「Admin 登入」並輸入正確的管理員密碼後，才能勾選或解除各星期日底部的「鎖定」，鎖定後一般人無法修改該欄內容或上載檔案。
-                  </li>
-                  <li>
-                    <strong>更高安全級別的權限限制：</strong>
-                    由於純前端網頁的程式碼可被瀏覽器開發者工具檢視，若希望做到<strong>完全無法被繞過的 Admin 權限</strong>，建議：
-                    <ul class="list-disc pl-5 mt-1 space-y-1">
-                      <li>使用帳號登入驗證（例如只允許您的管理員帳號 UID 擁有寫入與鎖定權限）。</li>
-                      <li>在後端或雲端資料庫安全規則中限制只有您的管理員帳號可修改 <code class="font-mono">isLocked</code> 欄位與受保護資料。</li>
-                    </ul>
-                  </li>
-                </ol>
-              </section>
-            </div>
-          </div>
-        </div>
-      `;
-    }
-
-    /**
-     * 渲染「指定儲存位置（檔案庫）」視窗
-     */
-    function renderStorageModal() {
-      const filesHtml =
-        appState.storedFiles.length === 0
-          ? `
-            <div class="text-center py-10 px-4 bg-sanctuary-50 rounded-xl border border-dashed border-sanctuary-300 text-sm text-stone-500">
-              目前尚未有已儲存的 PPT 檔案。請於日程表「PPT」上載檔案並按該欄底部的「確認」按鈕。
-            </div>
-          `
-          : `
-            <div class="divide-y divide-sanctuary-100 border border-sanctuary-200 rounded-xl overflow-hidden bg-white">
-              ${appState.storedFiles
-                .map(
-                  (f) => `
-                    <div class="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-sanctuary-50/60 transition">
-                      <div class="min-w-0">
-                        <div class="flex items-center gap-2 flex-wrap">
-                          <span class="font-semibold text-sm text-stone-900 break-all">📎 ${escapeHtml(f.name)}</span>
-                          <span class="px-2 py-0.5 rounded-full text-[11px] font-medium bg-sanctuary-100 text-sanctuary-800">
-                            ${f.year} 年 · ${escapeHtml(f.displayDate)}
-                          </span>
-                          <span class="text-xs text-stone-400">${formatFileSize(f.size)}</span>
-                        </div>
-                        <div class="text-xs font-mono text-vesper-700 break-all mt-1">
-                          指定儲存位置：${escapeHtml(f.savedPath)}
-                        </div>
-                        <div class="text-[11px] text-stone-400 mt-0.5">
-                          儲存時間：${escapeHtml(f.savedAt)}
-                        </div>
-                      </div>
-                      <div class="flex items-center gap-2 shrink-0">
-                        <button
-                          type="button"
-                          onclick="copyTextToClipboard('${escapeHtml(f.savedPath)}', '檔案位置')"
-                          class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-sanctuary-100 hover:bg-sanctuary-200 text-stone-800 transition"
-                        >
-                          複製路徑
-                        </button>
-                        <button
-                          type="button"
-                          onclick="downloadStoredFile('${escapeHtml(f.id)}')"
-                          class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-vesper-700 hover:bg-vesper-800 text-white transition"
-                        >
-                          下載檔案
-                        </button>
-                      </div>
-                    </div>
-                  `
-                )
-                .join('')}
-            </div>
-          `;
-
-      return `
-        <div class="fixed inset-0 z-50 bg-stone-900/50 backdrop-blur-2xs flex items-center justify-center p-4 animate-fade-in">
-          <div class="bg-white border border-sanctuary-200 rounded-2xl shadow-xl max-w-2xl w-full max-h-[88vh] flex flex-col overflow-hidden">
-            <div class="px-5 py-4 border-b border-sanctuary-200 flex items-center justify-between bg-sanctuary-50">
-              <div>
-                <h3 class="text-lg font-bold text-stone-900">PPT 指定儲存位置與已存檔案</h3>
-                <p class="text-xs text-stone-500">設定上載檔案的指定存放路徑並檢視已確認儲存的檔案</p>
-              </div>
-              <button
-                type="button"
-                onclick="toggleStorageModal(false)"
-                class="w-8 h-8 rounded-lg hover:bg-sanctuary-200 text-stone-600 font-bold flex items-center justify-center transition"
-              >
-                ✕
-              </button>
-            </div>
-
-            <div class="p-5 overflow-y-auto space-y-5">
-              <form onsubmit="updateTargetStoragePath(event)" class="bg-sanctuary-50 border border-sanctuary-200 rounded-xl p-4">
-                <label for="storage-path-input" class="block text-xs font-bold text-stone-800 mb-1.5">
-                  指定儲存位置根目錄路徑
-                </label>
-                <div class="flex flex-col sm:flex-row gap-2">
-                  <input
-                    id="storage-path-input"
-                    type="text"
-                    value="${escapeHtml(appState.targetStoragePath)}"
-                    class="flex-1 px-3 py-2 rounded-xl bg-white border border-sanctuary-300 font-mono text-xs sm:text-sm text-stone-900 focus:outline-none focus:ring-2 focus:ring-sanctuary-600"
-                  />
-                  <button
-                    type="submit"
-                    class="px-4 py-2 rounded-xl bg-sanctuary-700 hover:bg-sanctuary-800 text-white text-xs sm:text-sm font-semibold transition shrink-0"
+              <form onsubmit="submitAdminLogin(event)" class="space-y-4">
+                <div>
+                  <label
+                    for="admin-password-input"
+                    class="block text-xs font-semibold text-stone-700 mb-1.5"
                   >
-                    儲存位置設定
-                  </button>
-                </div>
-                <div class="mt-3 pt-3 border-t border-sanctuary-200/80">
-                  <label for="apps-script-url-input" class="block text-xs font-bold text-stone-800 mb-1.5">
-                    Google Apps Script Web App 上傳網址（選填，用於自動寫入 Google Drive）
+                    請輸入 Admin 密碼
                   </label>
                   <input
-                    id="apps-script-url-input"
-                    type="url"
-                    value="${escapeHtml(appState.appsScriptUrl || '')}"
-                    placeholder="https://script.google.com/macros/s/你的部署ID/exec"
-                    class="w-full px-3 py-2 rounded-xl bg-white border border-sanctuary-300 font-mono text-xs sm:text-sm text-stone-900 focus:outline-none focus:ring-2 focus:ring-sanctuary-600"
+                    id="admin-password-input"
+                    type="password"
+                    autocomplete="current-password"
+                    placeholder="輸入密碼"
+                    class="w-full px-3.5 py-2.5 rounded-xl border border-sanctuary-300 bg-sanctuary-50/50 focus:bg-white text-sm text-stone-900 focus:outline-none focus:ring-2 focus:ring-sanctuary-600"
                   />
+                  ${
+                    appState.adminError
+                      ? `<p class="mt-2 text-xs font-semibold text-rose-700">${escapeHtml(
+                          appState.adminError
+                        )}</p>`
+                      : ''
+                  }
                 </div>
-                <p class="text-[11px] text-stone-500 mt-2">
-                  填入已部署的 Apps Script 網址後，在日程表「PPT」上載檔案時會自動傳送至指定的 Google Drive 資料夾並回傳檔案連結。
-                </p>
+
+                <div class="flex items-center justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onclick="closeAdminModal()"
+                    class="px-4 py-2 rounded-xl text-sm font-semibold bg-stone-100 hover:bg-stone-200 text-stone-700 transition"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="submit"
+                    class="px-4 py-2 rounded-xl text-sm font-semibold bg-sanctuary-700 hover:bg-sanctuary-800 text-white transition"
+                  >
+                    登入
+                  </button>
+                </div>
               </form>
+            </div>
+          </div>
+        `;
+      }
 
-              <div>
-                <h4 class="text-sm font-bold text-stone-800 mb-2.5">
-                  已儲存至指定位置的檔案（共 ${appState.storedFiles.length} 個）
-                </h4>
-                ${filesHtml}
+      function renderRecordsModal() {
+        if (!appState.showRecordsModal || !appState.isAdmin) return '';
+
+        const rowsHtml =
+          appState.exportedTableRows.length > 0
+            ? appState.exportedTableRows
+                .map(
+                  (r) => `
+                    <tr class="border-b border-sanctuary-100 hover:bg-sanctuary-50/60 text-xs sm:text-sm">
+                      <td class="py-2.5 px-3 font-semibold text-stone-800 whitespace-nowrap">${escapeHtml(
+                        r.year
+                      )}</td>
+                      <td class="py-2.5 px-3 font-medium text-stone-800 whitespace-nowrap">${escapeHtml(
+                        r.date
+                      )}</td>
+                      <td class="py-2.5 px-3 text-stone-800">${escapeHtml(r.topic || '—')}</td>
+                      <td class="py-2.5 px-3 text-stone-800">${escapeHtml(r.scripture || '—')}</td>
+                      <td class="py-2.5 px-3 text-stone-800">${escapeHtml(r.ppt || '—')}</td>
+                      <td class="py-2.5 px-3 whitespace-nowrap">
+                        <span class="px-2 py-0.5 rounded-full text-xs font-semibold ${
+                          r.locked
+                            ? 'bg-amber-100 text-amber-900'
+                            : 'bg-sanctuary-100 text-sanctuary-700'
+                        }">
+                          ${r.locked ? '已鎖定' : '未鎖定'}
+                        </span>
+                      </td>
+                      <td class="py-2.5 px-3 text-xs text-stone-500 whitespace-nowrap">${escapeHtml(
+                        r.confirmedAt || ''
+                      )}</td>
+                    </tr>
+                  `
+                )
+                .join('')
+            : `
+              <tr>
+                <td colspan="7" class="py-10 text-center text-sm text-stone-400">
+                  尚無已確認儲存的表格文件紀錄。
+                </td>
+              </tr>
+            `;
+
+        return `
+          <div
+            class="fixed inset-0 z-50 bg-stone-900/50 backdrop-blur-2xs flex items-center justify-center p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="records-modal-title"
+          >
+            <div class="bg-white border border-sanctuary-200 rounded-2xl max-w-5xl w-full max-h-[85vh] flex flex-col shadow-xl overflow-hidden">
+              <div class="px-6 py-4 border-b border-sanctuary-200 flex flex-wrap items-center justify-between gap-3 bg-sanctuary-50">
+                <div>
+                  <h2 id="records-modal-title" class="text-lg font-bold text-stone-900">
+                    表格文件紀錄
+                  </h2>
+                  <p class="text-xs text-stone-500 mt-0.5">
+                    共 ${appState.exportedTableRows.length} 筆已確認紀錄
+                  </p>
+                </div>
+
+                <div class="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onclick="exportTableRecordsCsv()"
+                    class="px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-vesper-700 hover:bg-vesper-800 text-white transition"
+                  >
+                    匯出 CSV
+                  </button>
+                  <button
+                    type="button"
+                    onclick="clearTableRecords()"
+                    class="px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition"
+                  >
+                    清空紀錄
+                  </button>
+                  <button
+                    type="button"
+                    onclick="closeRecordsModal()"
+                    aria-label="關閉表格文件紀錄"
+                    class="w-8 h-8 rounded-lg text-stone-500 hover:bg-stone-200/60 hover:text-stone-800 flex items-center justify-center text-lg"
+                  >
+                    &times;
+                  </button>
+                </div>
+              </div>
+
+              <div class="overflow-auto flex-1">
+                <table class="w-full text-left border-collapse">
+                  <thead class="bg-sanctuary-100/80 border-b border-sanctuary-200 text-xs font-bold text-stone-700 sticky top-0">
+                    <tr>
+                      <th class="py-3 px-3">年度</th>
+                      <th class="py-3 px-3">日期</th>
+                      <th class="py-3 px-3">講題</th>
+                      <th class="py-3 px-3">經文</th>
+                      <th class="py-3 px-3">PPT</th>
+                      <th class="py-3 px-3">鎖定</th>
+                      <th class="py-3 px-3">確認時間</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${rowsHtml}
+                  </tbody>
+                </table>
               </div>
             </div>
           </div>
-        </div>
-      `;
-    }
-
-    /**
-     * 渲染「表格文件紀錄」視窗
-     */
-    function renderTableLogModal() {
-      const rows = appState.exportedTableRows;
-
-      const rowsHtml =
-        rows.length === 0
-          ? `
-            <div class="text-center py-10 px-4 bg-sanctuary-50 rounded-xl border border-dashed border-sanctuary-300 text-sm text-stone-500">
-              尚未有已按「確認」寫入表格文件的紀錄。請在日程表任一星期日填寫資料後，點擊該欄底部的「確認」按鈕。
-            </div>
-          `
-          : `
-            <div class="overflow-x-auto border border-sanctuary-200 rounded-xl">
-              <table class="min-w-full text-left text-xs sm:text-sm border-collapse">
-                <thead class="bg-sanctuary-100 text-stone-800 border-b border-sanctuary-200">
-                  <tr>
-                    <th class="py-2.5 px-3 font-bold">年份</th>
-                    <th class="py-2.5 px-3 font-bold">日期</th>
-                    <th class="py-2.5 px-3 font-bold">講題</th>
-                    <th class="py-2.5 px-3 font-bold">經文</th>
-                    <th class="py-2.5 px-3 font-bold">PPT 文字 / 檔案</th>
-                    <th class="py-2.5 px-3 font-bold">鎖定狀態</th>
-                    <th class="py-2.5 px-3 font-bold">確認時間</th>
-                  </tr>
-                </thead>
-                <tbody class="divide-y divide-sanctuary-100 bg-white">
-                  ${rows
-                    .map(
-                      (r) => `
-                        <tr class="hover:bg-sanctuary-50/60">
-                          <td class="py-2.5 px-3 font-semibold whitespace-nowrap">${r.year}</td>
-                          <td class="py-2.5 px-3 font-medium whitespace-nowrap">${escapeHtml(r.date)}</td>
-                          <td class="py-2.5 px-3">${escapeHtml(r.topic) || '<span class="text-stone-400">（未填）</span>'}</td>
-                          <td class="py-2.5 px-3">${escapeHtml(r.scripture) || '<span class="text-stone-400">（未填）</span>'}</td>
-                          <td class="py-2.5 px-3">
-                            ${r.pptContent ? `<div>${escapeHtml(r.pptContent)}</div>` : ''}
-                            ${
-                              r.fileName
-                                ? `<div class="text-xs font-mono text-vesper-700 mt-0.5">📎 ${escapeHtml(r.fileName)} → ${escapeHtml(r.storagePath)}</div>`
-                                : !r.pptContent
-                                ? '<span class="text-stone-400">（無）</span>'
-                                : ''
-                            }
-                          </td>
-                          <td class="py-2.5 px-3 whitespace-nowrap">
-                            ${
-                              r.isLocked
-                                ? '<span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-rose-100 text-rose-800">已鎖定</span>'
-                                : '<span class="px-2 py-0.5 rounded-full text-xs font-medium bg-stone-100 text-stone-600">未鎖定</span>'
-                            }
-                          </td>
-                          <td class="py-2.5 px-3 text-xs text-stone-500 whitespace-nowrap">${escapeHtml(r.confirmedAt)}</td>
-                        </tr>
-                      `
-                    )
-                    .join('')}
-                </tbody>
-              </table>
-            </div>
-          `;
-
-      return `
-        <div class="fixed inset-0 z-50 bg-stone-900/50 backdrop-blur-2xs flex items-center justify-center p-4 animate-fade-in">
-          <div class="bg-white border border-sanctuary-200 rounded-2xl shadow-xl max-w-5xl w-full max-h-[88vh] flex flex-col overflow-hidden">
-            <div class="px-5 py-4 border-b border-sanctuary-200 flex items-center justify-between gap-3 bg-sanctuary-50">
-              <div>
-                <h3 class="text-lg font-bold text-stone-900">已儲存至表格文件的紀錄</h3>
-                <p class="text-xs text-stone-500">每次點擊「確認」按鈕後，該星期日內容會同步更新至此表格文件清單，並可隨時匯出 CSV / Excel</p>
-              </div>
-              <div class="flex items-center gap-2">
-                <button
-                  type="button"
-                  onclick="exportTableFile()"
-                  class="px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-emerald-700 hover:bg-emerald-800 text-white transition"
-                >
-                  ⬇ 匯出表格文件
-                </button>
-                <button
-                  type="button"
-                  onclick="toggleTableLogModal(false)"
-                  class="w-8 h-8 rounded-lg hover:bg-sanctuary-200 text-stone-600 font-bold flex items-center justify-center transition"
-                >
-                  ✕
-                </button>
-              </div>
-            </div>
-
-            <div class="p-5 overflow-y-auto flex-1">
-              ${rowsHtml}
-            </div>
-          </div>
-        </div>
-      `;
-    }
-
-    /**
-     * =========================================================================
-     * 輔助工具與日期計算函式 (Utilities & Sunday Date Generator)
-     * =========================================================================
-     */
-
-    function createYearSundays(year) {
-      const numYear = Number(year);
-      const date = new Date(numYear, 0, 1);
-      while (date.getDay() !== 0) {
-        date.setDate(date.getDate() + 1);
+        `;
       }
 
-      const sundays = [];
-      for (let i = 0; i < 52; i++) {
-        const current = new Date(date.getFullYear(), date.getMonth(), date.getDate() + i * 7);
-        const yyyy = current.getFullYear();
-        const mm = String(current.getMonth() + 1).padStart(2, '0');
-        const dd = String(current.getDate()).padStart(2, '0');
-        sundays.push({
-          weekNumber: i + 1,
-          isoDate: `${yyyy}-${mm}-${dd}`,
-          displayDate: `${yyyy}/${mm}/${dd}`,
-          shortLabel: `${current.getMonth() + 1}月${current.getDate()}日`,
-          topic: '',
-          scripture: '',
-          pptText: '',
-          fileRecord: null,
-          confirmedAt: '',
-          isDirty: false,
-          isLocked: false,
-        });
+      /**
+       * 完整渲染應用程式畫面
+       */
+      function render() {
+        const root = document.getElementById('app');
+        if (!root) return;
+
+        let bodyContent = renderYearSelectionView();
+        if (appState.currentView === 'schedule') {
+          bodyContent = renderScheduleTableView();
+        } else if (appState.currentView === 'admin' && appState.isAdmin) {
+          bodyContent = renderAdminManagementView();
+        }
+
+        root.innerHTML = `
+          ${renderHeader()}
+          ${bodyContent}
+          ${renderAdminModal()}
+          ${renderRecordsModal()}
+        `;
       }
-      return sundays;
-    }
 
-    function saveState() {
-      try {
-        const stateToSave = {
-          view: appState.view,
-          selectedYear: appState.selectedYear,
-          years: appState.years,
-          targetStoragePath: appState.targetStoragePath,
-          appsScriptUrl: appState.appsScriptUrl,
-          isAdmin: Boolean(appState.isAdmin),
-          adminPasscode: appState.adminPasscode,
-          schedules: appState.schedules,
-          exportedTableRows: appState.exportedTableRows,
-          storedFiles: appState.storedFiles,
-        };
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(stateToSave));
-      } catch (err) {
-        console.error('儲存狀態至 localStorage 時發生錯誤：', err);
-      }
-    }
+      // 將事件處理函式暴露於全域供內聯事件呼叫
+      window.goToYearSelection = goToYearSelection;
+      window.openAdminPage = openAdminPage;
+      window.openYearSchedule = openYearSchedule;
+      window.addYear = addYear;
+      window.removeYear = removeYear;
+      window.openAdminModal = openAdminModal;
+      window.closeAdminModal = closeAdminModal;
+      window.submitAdminLogin = submitAdminLogin;
+      window.logoutAdmin = logoutAdmin;
+      window.updateAdminPassword = updateAdminPassword;
+      window.resetAdminPasswordToDefault = resetAdminPasswordToDefault;
+      window.openRecordsModal = openRecordsModal;
+      window.closeRecordsModal = closeRecordsModal;
+      window.updateSundayField = updateSundayField;
+      window.handleLockCheckboxClick = handleLockCheckboxClick;
+      window.confirmSundayColumn = confirmSundayColumn;
+      window.goToUploadPage = goToUploadPage;
+      window.clearTableRecords = clearTableRecords;
+      window.exportTableRecordsCsv = exportTableRecordsCsv;
 
-    function formatFileSize(bytes) {
-      const size = Number(bytes) || 0;
-      if (size < 1024) return `${size} B`;
-      if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
-      return `${(size / (1024 * 1024)).toFixed(1)} MB`;
-    }
-
-    function escapeHtml(str) {
-      return String(str ?? '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
-    }
-
-    function showToast(message, type = 'info') {
-      const container = document.getElementById('toast-container');
-      if (!container) return;
-
-      const styles = {
-        success: 'bg-emerald-800 text-white border-emerald-700',
-        error: 'bg-rose-800 text-white border-rose-700',
-        warning: 'bg-amber-700 text-white border-amber-600',
-        info: 'bg-stone-800 text-white border-stone-700',
-      };
-
-      const toast = document.createElement('div');
-      toast.className = `pointer-events-auto px-4 py-3 rounded-xl border shadow-lg text-xs sm:text-sm font-medium animate-fade-in ${
-        styles[type] || styles.info
-      }`;
-      toast.textContent = message;
-      container.appendChild(toast);
-
-      setTimeout(() => {
-        toast.style.opacity = '0';
-        toast.style.transition = 'opacity 0.25s ease';
-        setTimeout(() => {
-          toast.remove();
-        }, 250);
-      }, 3600);
-    }
-
-    // 啟動應用程式渲染
-    window.addEventListener('DOMContentLoaded', () => {
+      // 初始化渲染
       render();
-    });
+    })();
   </script>
 </body>
 </html>
