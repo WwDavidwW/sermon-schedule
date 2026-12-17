@@ -1,0 +1,934 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Admin 管理頁面 — 少崇講道資訊系統</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+HK:wght@400;500;600;700&display=swap"
+    rel="stylesheet"
+  />
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Noto Sans HK"', '"Inter"', 'sans-serif'],
+          },
+          colors: {
+            sanctuary: {
+              50: '#f7f6f2',
+              100: '#ece9e0',
+              200: '#dbd5c5',
+              600: '#5b4b38',
+              700: '#4a3c2c',
+              800: '#3d3226',
+              900: '#332a21',
+            },
+            vesper: {
+              50: '#f4f7f5',
+              100: '#e3ece6',
+              600: '#2f6f55',
+              700: '#255944',
+              800: '#1f4838',
+            },
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    /* 自訂捲軸樣式，提升各年表格橫向檢視體驗 */
+    .admin-scroll::-webkit-scrollbar {
+      height: 10px;
+      width: 10px;
+    }
+    .admin-scroll::-webkit-scrollbar-track {
+      background: #ece9e0;
+      border-radius: 9999px;
+    }
+    .admin-scroll::-webkit-scrollbar-thumb {
+      background: #b7ae9a;
+      border-radius: 9999px;
+      border: 2px solid #ece9e0;
+    }
+    .admin-scroll::-webkit-scrollbar-thumb:hover {
+      background: #8f846e;
+    }
+  </style>
+</head>
+<body class="bg-sanctuary-50 text-stone-800 min-h-screen flex flex-col antialiased selection:bg-sanctuary-200 selection:text-sanctuary-900">
+  <div id="admin-app" class="flex-1 flex flex-col"></div>
+
+  <!-- 提示訊息容器 -->
+  <div
+    id="admin-toast-container"
+    class="fixed bottom-5 right-5 z-50 flex flex-col gap-2.5 max-w-sm w-full pointer-events-none px-4 sm:px-0"
+    aria-live="polite"
+  ></div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =====================================================================
+      // 與 index.html 同步的常數與儲存鍵值
+      // =====================================================================
+      const STORAGE_KEY = 'church_sermon_ppt_schedule_v3';
+      const DEFAULT_ADMIN_PASSWORD = '1234';
+      const DEFAULT_YEARS = [2025, 2026];
+      const DEFAULT_GAS_URL =
+        'https://script.google.com/macros/s/AKfycbzxilHImZuaZM_NbqlNL5DIyKSBtya0pwJ3mmlwg2T14jUTCjsnT3zjoQSTUbU0Ggz2Cg/exec';
+      const DEFAULT_DRIVE_FOLDER_URL =
+        'https://drive.google.com/drive/folders/1Nv3_YUJgjGfElnW-sIyvTaN1XDg4ur5z?usp=sharing';
+      const SUNDAYS_PER_YEAR = 52;
+
+      const adminState = loadAdminState();
+
+      /**
+       * 產生指定年度的 52 個星期日日期清單
+       * @param {number} year
+       */
+      function getYearSundays(year) {
+        const sundays = [];
+        const cursor = new Date(year, 0, 1);
+        const dayOfWeek = cursor.getDay();
+        const daysToFirstSunday = dayOfWeek === 0 ? 0 : 7 - dayOfWeek;
+        cursor.setDate(cursor.getDate() + daysToFirstSunday);
+
+        for (let i = 0; i < SUNDAYS_PER_YEAR; i++) {
+          const y = cursor.getFullYear();
+          const m = String(cursor.getMonth() + 1).padStart(2, '0');
+          const d = String(cursor.getDate()).padStart(2, '0');
+          sundays.push({
+            index: i,
+            displayDate: `${y}/${m}/${d}`,
+          });
+          cursor.setDate(cursor.getDate() + 7);
+        }
+        return sundays;
+      }
+
+      /**
+       * 確保指定年度擁有完整 52 週結構
+       * @param {number} year
+       * @param {Object} schedulesObj
+       */
+      function ensureYearSchedule(year, schedulesObj = adminState.schedules) {
+        const sundays = getYearSundays(year);
+        const rawList = Array.isArray(schedulesObj[year]) ? schedulesObj[year] : [];
+        const normalized = sundays.map((s, idx) => {
+          const raw = rawList[idx] && typeof rawList[idx] === 'object' ? rawList[idx] : {};
+          return {
+            date: s.displayDate,
+            topic: typeof raw.topic === 'string' ? raw.topic : '',
+            scripture: typeof raw.scripture === 'string' ? raw.scripture : '',
+            ppt: typeof raw.ppt === 'string' ? raw.ppt : '',
+            confirmed: Boolean(raw.confirmed),
+            locked: Boolean(raw.locked),
+            lastConfirmedAt: typeof raw.lastConfirmedAt === 'string' ? raw.lastConfirmedAt : '',
+          };
+        });
+        schedulesObj[year] = normalized;
+        return normalized;
+      }
+
+      /**
+       * 讀取本地共用狀態
+       */
+      function loadAdminState() {
+        const fallbackSchedules = {};
+        DEFAULT_YEARS.forEach((yr) => ensureYearSchedule(yr, fallbackSchedules));
+
+        const fallback = {
+          isAdmin: false,
+          adminPassword: DEFAULT_ADMIN_PASSWORD,
+          gasUrl: DEFAULT_GAS_URL,
+          driveFolderUrl: DEFAULT_DRIVE_FOLDER_URL,
+          spreadsheetUrl: '',
+          driveFiles: [],
+          years: [...DEFAULT_YEARS],
+          selectedYear: DEFAULT_YEARS[0],
+          schedules: fallbackSchedules,
+          exportedTableRows: [],
+          loginError: '',
+          passwordFeedback: '',
+          passwordFeedbackType: 'info',
+          gasSyncFeedback: '',
+          gasSyncFeedbackType: 'info',
+          isSyncingGas: false,
+        };
+
+        try {
+          const rawStr = localStorage.getItem(STORAGE_KEY);
+          if (!rawStr) return fallback;
+
+          const parsed = JSON.parse(rawStr);
+          if (!parsed || typeof parsed !== 'object') return fallback;
+
+          const cleanYears = Array.isArray(parsed.years)
+            ? Array.from(
+                new Set(
+                  parsed.years
+                    .map((y) => parseInt(y, 10))
+                    .filter((y) => Number.isInteger(y) && y >= 1900 && y <= 2999)
+                )
+              ).sort((a, b) => a - b)
+            : [];
+
+          const years = cleanYears.length > 0 ? cleanYears : [...DEFAULT_YEARS];
+          const rawSchedules = parsed.schedules && typeof parsed.schedules === 'object' ? parsed.schedules : {};
+          const schedules = {};
+          years.forEach((yr) => {
+            schedules[yr] = ensureYearSchedule(yr, rawSchedules);
+          });
+
+          const parsedYear = parseInt(parsed.selectedYear, 10);
+          const selectedYear = years.includes(parsedYear) ? parsedYear : years[0];
+
+          const exportedTableRows = Array.isArray(parsed.exportedTableRows)
+            ? parsed.exportedTableRows.filter((r) => r && typeof r === 'object')
+            : [];
+
+          const driveFiles = Array.isArray(parsed.driveFiles)
+            ? parsed.driveFiles.filter((f) => f && typeof f === 'object')
+            : [];
+
+          const adminPassword =
+            typeof parsed.adminPassword === 'string' && parsed.adminPassword.length > 0
+              ? parsed.adminPassword
+              : DEFAULT_ADMIN_PASSWORD;
+
+          return {
+            ...fallback,
+            isAdmin: Boolean(parsed.isAdmin),
+            adminPassword,
+            gasUrl:
+              typeof parsed.gasUrl === 'string' && parsed.gasUrl.trim()
+                ? parsed.gasUrl.trim()
+                : DEFAULT_GAS_URL,
+            driveFolderUrl:
+              typeof parsed.driveFolderUrl === 'string' && parsed.driveFolderUrl.trim()
+                ? parsed.driveFolderUrl.trim()
+                : DEFAULT_DRIVE_FOLDER_URL,
+            spreadsheetUrl: typeof parsed.spreadsheetUrl === 'string' ? parsed.spreadsheetUrl : '',
+            driveFiles,
+            years,
+            selectedYear,
+            schedules,
+            exportedTableRows,
+          };
+        } catch (err) {
+          console.error('Admin 頁面讀取狀態錯誤：', err);
+          return fallback;
+        }
+      }
+
+      /**
+       * 儲存狀態至 localStorage（與 index.html 共用同一鍵值）
+       */
+      function saveAdminState() {
+        try {
+          const rawStr = localStorage.getItem(STORAGE_KEY);
+          let baseObj = {};
+          if (rawStr) {
+            const parsed = JSON.parse(rawStr);
+            if (parsed && typeof parsed === 'object') {
+              baseObj = parsed;
+            }
+          }
+
+          const merged = {
+            ...baseObj,
+            isAdmin: adminState.isAdmin,
+            adminPassword: adminState.adminPassword,
+            gasUrl: adminState.gasUrl,
+            driveFolderUrl: adminState.driveFolderUrl,
+            spreadsheetUrl: adminState.spreadsheetUrl,
+            driveFiles: adminState.driveFiles,
+            years: adminState.years,
+            selectedYear: adminState.selectedYear,
+            schedules: adminState.schedules,
+            exportedTableRows: adminState.exportedTableRows,
+          };
+
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+        } catch (err) {
+          console.error('Admin 頁面儲存狀態錯誤：', err);
+          showAdminToast('無法儲存設定至瀏覽器。', 'error');
+        }
+      }
+
+      function escapeHtml(value) {
+        return String(value ?? '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      function showAdminToast(message, type = 'info') {
+        const container = document.getElementById('admin-toast-container');
+        if (!container) return;
+
+        const toneMap = {
+          success: 'bg-vesper-800 text-white border-vesper-700',
+          warning: 'bg-amber-800 text-white border-amber-700',
+          error: 'bg-rose-800 text-white border-rose-700',
+          info: 'bg-sanctuary-900 text-white border-sanctuary-800',
+        };
+
+        const el = document.createElement('div');
+        el.className = `pointer-events-auto flex items-center justify-between gap-3 px-4 py-3 rounded-xl border shadow-lg text-sm font-medium ${
+          toneMap[type] || toneMap.info
+        }`;
+        el.innerHTML = `
+          <span>${escapeHtml(message)}</span>
+          <button type="button" class="text-white/80 hover:text-white text-base leading-none px-1">&times;</button>
+        `;
+        const closeBtn = el.querySelector('button');
+        const remove = () => {
+          if (el.parentNode) el.parentNode.removeChild(el);
+        };
+        if (closeBtn) closeBtn.addEventListener('click', remove);
+        container.appendChild(el);
+        setTimeout(remove, 3500);
+      }
+
+      // =====================================================================
+      // Admin 登入、密碼更改與年度檢視操作
+      // =====================================================================
+      function submitAdminPageLogin(event) {
+        if (event) event.preventDefault();
+        const input = document.getElementById('admin-page-password');
+        const entered = input ? input.value : '';
+
+        if (entered === adminState.adminPassword) {
+          adminState.isAdmin = true;
+          adminState.loginError = '';
+          saveAdminState();
+          renderAdmin();
+          showAdminToast('已登入 Admin 管理頁面。', 'success');
+        } else {
+          adminState.loginError = '密碼錯誤，請重新輸入。';
+          renderAdmin();
+          setTimeout(() => {
+            const retry = document.getElementById('admin-page-password');
+            if (retry) {
+              retry.focus();
+              retry.select();
+            }
+          }, 20);
+        }
+      }
+
+      function logoutFromAdminPage() {
+        adminState.isAdmin = false;
+        adminState.passwordFeedback = '';
+        saveAdminState();
+        renderAdmin();
+        showAdminToast('已登出 Admin。', 'info');
+      }
+
+      function changeAdminPassword(event) {
+        if (event) event.preventDefault();
+        if (!adminState.isAdmin) return;
+
+        const currentInput = document.getElementById('pwd-current');
+        const nextInput = document.getElementById('pwd-new');
+        const confirmInput = document.getElementById('pwd-confirm');
+
+        const currentPwd = currentInput ? currentInput.value : '';
+        const nextPwd = nextInput ? nextInput.value : '';
+        const confirmPwd = confirmInput ? confirmInput.value : '';
+
+        if (currentPwd !== adminState.adminPassword) {
+          adminState.passwordFeedback = '目前密碼不正確。';
+          adminState.passwordFeedbackType = 'error';
+          renderAdmin();
+          showAdminToast('目前密碼不正確。', 'error');
+          return;
+        }
+
+        if (!nextPwd) {
+          adminState.passwordFeedback = '新密碼不可為空白。';
+          adminState.passwordFeedbackType = 'warning';
+          renderAdmin();
+          showAdminToast('請輸入新密碼。', 'warning');
+          return;
+        }
+
+        if (nextPwd !== confirmPwd) {
+          adminState.passwordFeedback = '兩次輸入的新密碼不一致。';
+          adminState.passwordFeedbackType = 'warning';
+          renderAdmin();
+          showAdminToast('兩次輸入的新密碼不一致。', 'warning');
+          return;
+        }
+
+        adminState.adminPassword = nextPwd;
+        adminState.passwordFeedback = '已成功更改 Admin 密碼。';
+        adminState.passwordFeedbackType = 'success';
+        saveAdminState();
+        renderAdmin();
+        showAdminToast('已成功更改 Admin 密碼。', 'success');
+      }
+
+      function restoreDefaultPassword() {
+        if (!adminState.isAdmin) return;
+        const ok = window.confirm('確定要將 Admin 密碼重設為預設密碼嗎？');
+        if (!ok) return;
+
+        adminState.adminPassword = DEFAULT_ADMIN_PASSWORD;
+        adminState.passwordFeedback = '已重設為預設 Admin 密碼。';
+        adminState.passwordFeedbackType = 'success';
+        saveAdminState();
+        renderAdmin();
+        showAdminToast('已重設為預設 Admin 密碼。', 'success');
+      }
+
+      function selectAdminYear(year) {
+        const numYear = parseInt(year, 10);
+        if (!adminState.years.includes(numYear)) return;
+        adminState.selectedYear = numYear;
+        ensureYearSchedule(numYear);
+        saveAdminState();
+        renderAdmin();
+      }
+
+      function saveGasEndpoint(event) {
+        if (event) event.preventDefault();
+        if (!adminState.isAdmin) return;
+
+        const urlInput = document.getElementById('gas-webapp-url');
+        const folderInput = document.getElementById('drive-folder-url');
+
+        const newGasUrl = urlInput ? urlInput.value.trim() : '';
+        const newFolderUrl = folderInput ? folderInput.value.trim() : '';
+
+        if (!newGasUrl || !newGasUrl.startsWith('https://script.google.com/macros/s/')) {
+          adminState.gasSyncFeedback =
+            '請輸入有效的 Google Apps Script Web App 網址（以 https://script.google.com/macros/s/ 開頭）。';
+          adminState.gasSyncFeedbackType = 'warning';
+          renderAdmin();
+          showAdminToast('請輸入有效的 GAS Web App 網址。', 'warning');
+          return;
+        }
+
+        adminState.gasUrl = newGasUrl;
+        adminState.driveFolderUrl = newFolderUrl || DEFAULT_DRIVE_FOLDER_URL;
+        adminState.gasSyncFeedback = '已儲存 GAS Web App 與 Google Drive 資料夾設定。';
+        adminState.gasSyncFeedbackType = 'success';
+        saveAdminState();
+        renderAdmin();
+        showAdminToast('已儲存 GAS 連線設定。', 'success');
+      }
+
+      /**
+       * 透過 GAS 同步所有年度日程至 Google 試算表並讀取 Google Drive 檔案清單
+       */
+      async function syncWithGasCloud() {
+        if (!adminState.isAdmin) return;
+        if (!adminState.gasUrl) {
+          showAdminToast('請先設定 GAS Web App 網址。', 'warning');
+          return;
+        }
+
+        adminState.isSyncingGas = true;
+        adminState.gasSyncFeedback = '正在透過 Google Apps Script 連接 Google 試算表與 Google Drive…';
+        adminState.gasSyncFeedbackType = 'info';
+        renderAdmin();
+
+        try {
+          const payload = {
+            action: 'syncAll',
+            years: adminState.years,
+            schedules: adminState.schedules,
+            driveFolderUrl: adminState.driveFolderUrl,
+          };
+
+          // GAS Web App 支援 text/plain POST 避免預檢封鎖並取得 JSON 回應
+          const response = await fetch(adminState.gasUrl, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'text/plain;charset=utf-8',
+            },
+            body: JSON.stringify(payload),
+          });
+
+          const rawText = await response.text();
+          let data = null;
+          try {
+            data = JSON.parse(rawText);
+          } catch (_) {
+            throw new Error('GAS 回傳非 JSON 格式內容，請確認部署權限是否設為「任何人」及已建立新版本。');
+          }
+
+          if (!response.ok || !data || data.ok === false) {
+            throw new Error((data && data.error) || `HTTP ${response.status} 連線失敗`);
+          }
+
+          if (data.spreadsheetUrl) {
+            adminState.spreadsheetUrl = String(data.spreadsheetUrl);
+          }
+          if (data.folderUrl) {
+            adminState.driveFolderUrl = String(data.folderUrl);
+          }
+          if (Array.isArray(data.files)) {
+            adminState.driveFiles = data.files;
+          }
+
+          adminState.isSyncingGas = false;
+          adminState.gasSyncFeedback =
+            data.message || '已成功透過 GAS 同步至 Google 試算表並更新 Google Drive 檔案清單。';
+          adminState.gasSyncFeedbackType = 'success';
+          saveAdminState();
+          renderAdmin();
+          showAdminToast('GAS 雲端同步完成。', 'success');
+        } catch (err) {
+          console.error('GAS 連線錯誤：', err);
+          adminState.isSyncingGas = false;
+          adminState.gasSyncFeedback =
+            '連線 GAS 失敗：' + (err && err.message ? err.message : String(err));
+          adminState.gasSyncFeedbackType = 'error';
+          renderAdmin();
+          showAdminToast('連線 GAS 時發生錯誤。', 'error');
+        }
+      }
+
+      // =====================================================================
+      // 畫面渲染
+      // =====================================================================
+      function renderAdminHeader() {
+        return `
+          <header class="bg-white border-b border-sanctuary-200 sticky top-0 z-40">
+            <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3">
+              <div class="flex items-center gap-3 min-w-0">
+                <a
+                  href="index.html"
+                  class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs sm:text-sm font-semibold bg-sanctuary-100 hover:bg-sanctuary-200 text-sanctuary-900 border border-sanctuary-200 transition shrink-0"
+                >
+                  <span>←</span>
+                  <span>返回日程首頁</span>
+                </a>
+                <span class="text-base sm:text-lg font-bold text-stone-900 truncate">
+                  少崇講道資訊系統 · Admin
+                </span>
+              </div>
+
+              ${
+                adminState.isAdmin
+                  ? `
+                    <button
+                      type="button"
+                      onclick="logoutFromAdminPage()"
+                      class="px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-semibold bg-stone-100 hover:bg-stone-200 text-stone-700 border border-stone-200 transition shrink-0"
+                    >
+                      登出
+                    </button>
+                  `
+                  : ''
+              }
+            </div>
+          </header>
+        `;
+      }
+
+      function renderAdminLoginScreen() {
+        return `
+          <main class="flex-1 flex items-center justify-center px-4 py-12">
+            <div class="bg-white border border-sanctuary-200 rounded-2xl max-w-md w-full p-6 sm:p-8 shadow-sm">
+              <h1 class="text-xl sm:text-2xl font-bold text-stone-900 mb-2">
+                Admin 登入
+              </h1>
+              <p class="text-xs sm:text-sm text-stone-500 mb-6">
+                登入後可更改 Admin 密碼、查看各年度完整表格內容，以及透過 GAS 連接 Google 試算表與 Google Drive。
+              </p>
+
+              <form onsubmit="submitAdminPageLogin(event)" class="space-y-4">
+                <div>
+                  <label
+                    for="admin-page-password"
+                    class="block text-xs font-semibold text-stone-700 mb-1.5"
+                  >
+                    Admin 密碼
+                  </label>
+                  <input
+                    id="admin-page-password"
+                    type="password"
+                    autocomplete="current-password"
+                    placeholder="輸入 Admin 密碼"
+                    class="w-full px-3.5 py-2.5 rounded-xl border border-sanctuary-300 bg-sanctuary-50/50 focus:bg-white text-sm text-stone-900 focus:outline-none focus:ring-2 focus:ring-sanctuary-600"
+                  />
+                  ${
+                    adminState.loginError
+                      ? `<p class="mt-2 text-xs font-semibold text-rose-700">${escapeHtml(
+                          adminState.loginError
+                        )}</p>`
+                      : ''
+                  }
+                </div>
+
+                <button
+                  type="submit"
+                  class="w-full py-2.5 px-4 rounded-xl bg-sanctuary-700 hover:bg-sanctuary-800 text-white text-sm font-semibold transition"
+                >
+                  登入 Admin 頁面
+                </button>
+              </form>
+            </div>
+          </main>
+        `;
+      }
+
+      function renderAdminDashboard() {
+        const currentYear = adminState.selectedYear;
+        const rows = ensureYearSchedule(currentYear);
+        const confirmedCount = rows.filter((r) => r.confirmed).length;
+        const lockedCount = rows.filter((r) => r.locked).length;
+
+        const pwdTone =
+          adminState.passwordFeedbackType === 'success'
+            ? 'bg-vesper-50 text-vesper-800 border-vesper-200'
+            : adminState.passwordFeedbackType === 'error'
+            ? 'bg-rose-50 text-rose-800 border-rose-200'
+            : adminState.passwordFeedbackType === 'warning'
+            ? 'bg-amber-50 text-amber-900 border-amber-200'
+            : 'bg-sanctuary-50 text-sanctuary-900 border-sanctuary-200';
+
+        const gasTone =
+          adminState.gasSyncFeedbackType === 'success'
+            ? 'bg-vesper-50 text-vesper-800 border-vesper-200'
+            : adminState.gasSyncFeedbackType === 'error'
+            ? 'bg-rose-50 text-rose-800 border-rose-200'
+            : adminState.gasSyncFeedbackType === 'warning'
+            ? 'bg-amber-50 text-amber-900 border-amber-200'
+            : 'bg-sanctuary-50 text-sanctuary-900 border-sanctuary-200';
+
+        const yearTabsHtml = adminState.years
+          .map((yr) => {
+            const active = yr === currentYear;
+            return `
+              <button
+                type="button"
+                onclick="selectAdminYear(${yr})"
+                class="px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-semibold border transition ${
+                  active
+                    ? 'bg-sanctuary-700 text-white border-sanctuary-700'
+                    : 'bg-sanctuary-50 hover:bg-sanctuary-100 text-stone-800 border-sanctuary-200'
+                }"
+              >
+                ${yr} 年
+              </button>
+            `;
+          })
+          .join('');
+
+        const yearTableRowsHtml = rows
+          .map(
+            (r, index) => `
+              <tr class="border-b border-sanctuary-100 hover:bg-sanctuary-50/70 text-xs sm:text-sm">
+                <td class="py-2.5 px-3 text-stone-500 font-medium whitespace-nowrap">第 ${
+                  index + 1
+                } 週</td>
+                <td class="py-2.5 px-3 font-semibold text-stone-900 whitespace-nowrap">${escapeHtml(
+                  r.date
+                )}</td>
+                <td class="py-2.5 px-3 text-stone-800">${escapeHtml(r.topic || '—')}</td>
+                <td class="py-2.5 px-3 text-stone-800">${escapeHtml(r.scripture || '—')}</td>
+                <td class="py-2.5 px-3 text-stone-800">${escapeHtml(r.ppt || '—')}</td>
+                <td class="py-2.5 px-3 whitespace-nowrap">
+                  <span class="px-2 py-0.5 rounded-full text-xs font-semibold ${
+                    r.confirmed
+                      ? 'bg-vesper-100 text-vesper-800'
+                      : 'bg-stone-100 text-stone-500'
+                  }">
+                    ${r.confirmed ? '已確認' : '未確認'}
+                  </span>
+                </td>
+                <td class="py-2.5 px-3 whitespace-nowrap">
+                  <span class="px-2 py-0.5 rounded-full text-xs font-semibold ${
+                    r.locked
+                      ? 'bg-amber-100 text-amber-900'
+                      : 'bg-stone-100 text-stone-500'
+                  }">
+                    ${r.locked ? '已鎖定' : '未鎖定'}
+                  </span>
+                </td>
+                <td class="py-2.5 px-3 text-xs text-stone-500 whitespace-nowrap">${escapeHtml(
+                  r.lastConfirmedAt || '—'
+                )}</td>
+              </tr>
+            `
+          )
+          .join('');
+
+        const driveFilesHtml =
+          adminState.driveFiles.length > 0
+            ? adminState.driveFiles
+                .map(
+                  (f) => `
+                    <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-sanctuary-50 border border-sanctuary-200 text-xs">
+                      <div class="min-w-0">
+                        <div class="font-semibold text-stone-900 truncate">${escapeHtml(
+                          f.name || '未命名檔案'
+                        )}</div>
+                        <div class="text-stone-500">${escapeHtml(f.updatedAt || '')}</div>
+                      </div>
+                      ${
+                        f.url
+                          ? `<a href="${escapeHtml(
+                              f.url
+                            )}" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 rounded-lg bg-white hover:bg-sanctuary-100 text-sanctuary-900 border border-sanctuary-200 font-semibold shrink-0">開啟</a>`
+                          : ''
+                      }
+                    </div>
+                  `
+                )
+                .join('')
+            : `
+              <div class="text-xs text-stone-400 py-2">
+                尚未取得 Google Drive 檔案清單，可按「同步 Google 試算表與 Drive」或直接開啟 Drive 資料夾。
+              </div>
+            `;
+
+        return `
+          <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
+            <!-- 密碼更改與 GAS / Google Drive 連線設定 -->
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <!-- 更改 Admin 密碼 -->
+              <section class="bg-white border border-sanctuary-200 rounded-2xl p-6 shadow-xs">
+                <div class="flex items-center justify-between gap-2 mb-3">
+                  <h2 class="text-lg font-bold text-stone-900">更改 Admin 密碼</h2>
+                  <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-sanctuary-100 text-sanctuary-800">
+                    ${
+                      adminState.adminPassword === DEFAULT_ADMIN_PASSWORD
+                        ? '預設密碼生效中'
+                        : '自訂密碼生效中'
+                    }
+                  </span>
+                </div>
+                <p class="text-xs text-stone-500 mb-4">
+                  預設密碼為「1234」。更新後會即時生效並儲存於此瀏覽器。
+                </p>
+
+                ${
+                  adminState.passwordFeedback
+                    ? `<div class="mb-4 px-3.5 py-2.5 rounded-xl border text-xs font-semibold ${pwdTone}">${escapeHtml(
+                        adminState.passwordFeedback
+                      )}</div>`
+                    : ''
+                }
+
+                <form onsubmit="changeAdminPassword(event)" class="space-y-3">
+                  <div>
+                    <label for="pwd-current" class="block text-xs font-semibold text-stone-700 mb-1">
+                      目前密碼
+                    </label>
+                    <input
+                      id="pwd-current"
+                      type="password"
+                      autocomplete="current-password"
+                      placeholder="輸入目前密碼"
+                      class="w-full px-3.5 py-2 rounded-xl border border-sanctuary-300 bg-sanctuary-50/50 focus:bg-white text-sm text-stone-900 focus:outline-none focus:ring-2 focus:ring-sanctuary-600"
+                    />
+                  </div>
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label for="pwd-new" class="block text-xs font-semibold text-stone-700 mb-1">
+                        新密碼
+                      </label>
+                      <input
+                        id="pwd-new"
+                        type="password"
+                        autocomplete="new-password"
+                        placeholder="輸入新密碼"
+                        class="w-full px-3.5 py-2 rounded-xl border border-sanctuary-300 bg-sanctuary-50/50 focus:bg-white text-sm text-stone-900 focus:outline-none focus:ring-2 focus:ring-sanctuary-600"
+                      />
+                    </div>
+                    <div>
+                      <label for="pwd-confirm" class="block text-xs font-semibold text-stone-700 mb-1">
+                        確認新密碼
+                      </label>
+                      <input
+                        id="pwd-confirm"
+                        type="password"
+                        autocomplete="new-password"
+                        placeholder="再次輸入新密碼"
+                        class="w-full px-3.5 py-2 rounded-xl border border-sanctuary-300 bg-sanctuary-50/50 focus:bg-white text-sm text-stone-900 focus:outline-none focus:ring-2 focus:ring-sanctuary-600"
+                      />
+                    </div>
+                  </div>
+                  <div class="pt-2 flex flex-wrap items-center gap-2">
+                    <button
+                      type="submit"
+                      class="px-4 py-2 rounded-xl text-sm font-semibold bg-sanctuary-700 hover:bg-sanctuary-800 text-white transition"
+                    >
+                      儲存新密碼
+                    </button>
+                    <button
+                      type="button"
+                      onclick="restoreDefaultPassword()"
+                      class="px-3.5 py-2 rounded-xl text-sm font-semibold bg-stone-100 hover:bg-stone-200 text-stone-700 border border-stone-200 transition"
+                    >
+                      重設為預設密碼
+                    </button>
+                  </div>
+                </form>
+              </section>
+
+              <!-- GAS 連接 Google 試算表與 Google Drive -->
+              <section class="bg-white border border-sanctuary-200 rounded-2xl p-6 shadow-xs flex flex-col justify-between gap-4">
+                <div>
+                  <h2 class="text-lg font-bold text-stone-900 mb-1">
+                    GAS 連接 Google 試算表與 Google Drive
+                  </h2>
+                  <p class="text-xs text-stone-500 mb-4">
+                    透過 Google Apps Script Web App 將各年講道日程寫入 Google 試算表，並檢視 Google Drive 資料夾檔案。
+                  </p>
+
+                  ${
+                    adminState.gasSyncFeedback
+                      ? `<div class="mb-4 px-3.5 py-2.5 rounded-xl border text-xs font-semibold ${gasTone}">${escapeHtml(
+                          adminState.gasSyncFeedback
+                        )}</div>`
+                      : ''
+                  }
+
+                  <form onsubmit="saveGasEndpoint(event)" class="space-y-3">
+                    <div>
+                      <label for="gas-webapp-url" class="block text-xs font-semibold text-stone-700 mb-1">
+                        Google Apps Script Web App 網址
+                      </label>
+                      <input
+                        id="gas-webapp-url"
+                        type="url"
+                        value="${escapeHtml(adminState.gasUrl)}"
+                        placeholder="https://script.google.com/macros/s/.../exec"
+                        class="w-full px-3.5 py-2 rounded-xl border border-sanctuary-300 bg-sanctuary-50/50 focus:bg-white text-xs sm:text-sm text-stone-900 focus:outline-none focus:ring-2 focus:ring-sanctuary-600"
+                      />
+                    </div>
+                    <div>
+                      <label for="drive-folder-url" class="block text-xs font-semibold text-stone-700 mb-1">
+                        Google Drive 資料夾連結
+                      </label>
+                      <input
+                        id="drive-folder-url"
+                        type="url"
+                        value="${escapeHtml(adminState.driveFolderUrl)}"
+                        placeholder="https://drive.google.com/drive/folders/..."
+                        class="w-full px-3.5 py-2 rounded-xl border border-sanctuary-300 bg-sanctuary-50/50 focus:bg-white text-xs sm:text-sm text-stone-900 focus:outline-none focus:ring-2 focus:ring-sanctuary-600"
+                      />
+                    </div>
+                    <div class="pt-1 flex flex-wrap items-center gap-2">
+                      <button
+                        type="submit"
+                        class="px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-sanctuary-700 hover:bg-sanctuary-800 text-white transition"
+                      >
+                        儲存 GAS 設定
+                      </button>
+                      <button
+                        type="button"
+                        ${adminState.isSyncingGas ? 'disabled' : ''}
+                        onclick="syncWithGasCloud()"
+                        class="px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-vesper-700 hover:bg-vesper-800 disabled:opacity-50 text-white transition"
+                      >
+                        ${adminState.isSyncingGas ? '同步中…' : '同步 Google 試算表與 Drive'}
+                      </button>
+                      <a
+                        href="${escapeHtml(adminState.driveFolderUrl)}"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        class="px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-sanctuary-100 hover:bg-sanctuary-200 text-sanctuary-900 border border-sanctuary-200 transition"
+                      >
+                        開啟 Drive 資料夾
+                      </a>
+                      ${
+                        adminState.spreadsheetUrl
+                          ? `<a href="${escapeHtml(
+                              adminState.spreadsheetUrl
+                            )}" target="_blank" rel="noopener noreferrer" class="px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-vesper-50 hover:bg-vesper-100 text-vesper-800 border border-vesper-200 transition">開啟 Google 試算表</a>`
+                          : ''
+                      }
+                    </div>
+                  </form>
+                </div>
+
+                <div class="pt-3 border-t border-sanctuary-100">
+                  <div class="text-xs font-semibold text-stone-700 mb-2">
+                    Google Drive 資料夾檔案（${adminState.driveFiles.length}）
+                  </div>
+                  <div class="max-h-36 overflow-y-auto space-y-1.5">
+                    ${driveFilesHtml}
+                  </div>
+                </div>
+              </section>
+            </div>
+
+            <!-- 查看各年表格內容 -->
+            <section class="bg-white border border-sanctuary-200 rounded-2xl p-6 shadow-xs">
+              <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
+                <div>
+                  <h2 class="text-lg font-bold text-stone-900">
+                    查看各年表格內容 — ${currentYear} 年
+                  </h2>
+                  <p class="text-xs text-stone-500 mt-0.5">
+                    已確認 ${confirmedCount} / 52 週 · 已鎖定 ${lockedCount} / 52 週
+                  </p>
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                  ${yearTabsHtml}
+                </div>
+              </div>
+
+              <div class="admin-scroll overflow-x-auto border border-sanctuary-200 rounded-xl">
+                <table class="w-full text-left border-collapse">
+                  <thead class="bg-sanctuary-100 border-b border-sanctuary-200 text-xs font-bold text-stone-800">
+                    <tr>
+                      <th class="py-3 px-3">週次</th>
+                      <th class="py-3 px-3">日期</th>
+                      <th class="py-3 px-3">講題</th>
+                      <th class="py-3 px-3">經文</th>
+                      <th class="py-3 px-3">PPT</th>
+                      <th class="py-3 px-3">確認狀態</th>
+                      <th class="py-3 px-3">鎖定狀態</th>
+                      <th class="py-3 px-3">確認時間</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${yearTableRowsHtml}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </main>
+        `;
+      }
+
+      function renderAdmin() {
+        const root = document.getElementById('admin-app');
+        if (!root) return;
+
+        root.innerHTML = `
+          ${renderAdminHeader()}
+          ${adminState.isAdmin ? renderAdminDashboard() : renderAdminLoginScreen()}
+        `;
+      }
+
+      window.submitAdminPageLogin = submitAdminPageLogin;
+      window.logoutFromAdminPage = logoutFromAdminPage;
+      window.changeAdminPassword = changeAdminPassword;
+      window.restoreDefaultPassword = restoreDefaultPassword;
+      window.selectAdminYear = selectAdminYear;
+      window.saveGasEndpoint = saveGasEndpoint;
+      window.syncWithGasCloud = syncWithGasCloud;
+
+      renderAdmin();
+    })();
+  </script>
+</body>
+</html>
