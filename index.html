@@ -106,11 +106,11 @@
      * =========================================================================
      */
     const STORAGE_KEY = 'church_sermon_ppt_schedule_v3';
-    const DEFAULT_ADMIN_PASSCODE = 'tpmacY ';
+    const DEFAULT_ADMIN_PASSCODE = 'tpmacY';
     const DEFAULT_DRIVE_FOLDER_URL =
       'https://script.google.com/macros/s/AKfycbzxilHImZuaZM_NbqlNL5DIyKSBtya0pwJ3mmlwg2T14jUTCjsnT3zjoQSTUbU0Ggz2Cg/exec';
     // 在此填入已部署的 Google Apps Script Web App 網址（例如：https://script.google.com/macros/s/xxxxx/exec）
-    const DEFAULT_APPS_SCRIPT_URL = '';
+    const DEFAULT_APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbzxilHImZuaZM_NbqlNL5DIyKSBtya0pwJ3mmlwg2T14jUTCjsnT3zjoQSTUbU0Ggz2Cg/exec';
 
     // Default initial application state
     const DEFAULT_STATE = {
@@ -931,7 +931,7 @@
               <div>
                 <div class="flex items-center justify-between gap-2 mb-4">
                   <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-sanctuary-100 text-sanctuary-800 border border-sanctuary-200">
-                    52 個星期日 · 四列五十三欄
+                    52 個星期日
                   </span>
                   <span class="w-9 h-9 rounded-full bg-sanctuary-100 group-hover:bg-sanctuary-700 group-hover:text-white text-sanctuary-700 flex items-center justify-center transition-colors text-base font-bold">
                     →
@@ -971,11 +971,9 @@
               </div>
               <div class="min-w-0">
                 <h1 class="text-base sm:text-lg font-bold text-stone-900 truncate">
-                  教會講道及 PPT 日程管理系統
+                  少崇資訊
                 </h1>
-                <p class="text-xs text-stone-500 hidden sm:block">
-                  主日講題、經文及簡報檔案統籌 · 四列五十三欄日程表
-                </p>
+                
               </div>
             </div>
 
@@ -1019,16 +1017,14 @@
                 <span class="inline-block px-3 py-1 rounded-full text-xs font-semibold bg-sanctuary-100 text-sanctuary-800 mb-3">
                   請選擇年份進入日程表格
                 </span>
-                <h2 class="text-2xl sm:text-3xl font-bold text-stone-900 leading-tight mb-2">
-                  選擇年度查看及編排全年 52 個星期日講道日程
-                </h2>
+                
                 <p class="text-sm sm:text-base text-stone-600 leading-relaxed">
-                  按入年份後將開啟共 <strong class="text-stone-900">四列、五十三欄</strong> 表格：左側標題列依序為
+                  按入年份後將開啟表格：左側標題列依序為
                   <strong class="text-stone-900">「日期」</strong>、
                   <strong class="text-stone-900">「講題」</strong>、
                   <strong class="text-stone-900">「經文」</strong>、
                   <strong class="text-stone-900">「PPT」</strong>；
-                  其餘五十二個星期日欄位可自由填寫講題、經文與 PPT 文字或上載簡報檔案，並於每欄底部按
+                  可自由填寫講題、經文與 PPT 文字或上載簡報檔案，並於每欄底部按
                   <strong class="text-sanctuary-700">「確認」</strong> 儲存至表格文件及指定位置。管理員亦可勾選「鎖定」防止他人修改。
                 </p>
               </div>
@@ -1179,7 +1175,7 @@
             <div class="w-64 shrink-0 flex flex-col border-r border-sanctuary-200 ${
               isLocked ? 'bg-stone-50/80' : 'bg-white'
             } last:border-r-0">
-              <!-- 日期列 -->
+             
               <div class="h-24 p-3 border-b border-sanctuary-200 ${
                 isLocked ? 'bg-rose-50/60' : 'bg-sanctuary-50/90'
               } flex flex-col justify-between">
@@ -1201,7 +1197,7 @@
                 </div>
               </div>
 
-              <!-- 講題列（自由填寫；鎖定時停用） -->
+              
               <div class="h-32 p-3 border-b border-sanctuary-200 flex flex-col">
                 <label for="topic-input-${idx}" class="text-[11px] font-semibold text-stone-500 mb-1 flex items-center justify-between">
                   <span>講題</span>
@@ -1217,7 +1213,7 @@
                 >${escapeHtml(item.topic)}</textarea>
               </div>
 
-              <!-- 經文列（自由填寫；鎖定時停用） -->
+              
               <div class="h-28 p-3 border-b border-sanctuary-200 flex flex-col">
                 <label for="scripture-input-${idx}" class="text-[11px] font-semibold text-stone-500 mb-1 flex items-center justify-between">
                   <span>經文</span>
@@ -1233,7 +1229,7 @@
                 >${escapeHtml(item.scripture)}</textarea>
               </div>
 
-              <!-- PPT 列（上載文件或輸入文字；鎖定時停用） -->
+              
               <div class="min-h-[13.5rem] p-3 border-b border-sanctuary-200 flex flex-col justify-between ${
                 isLocked ? 'bg-stone-100/60' : 'bg-stone-50/40'
               }">
@@ -1277,7 +1273,7 @@
                 </div>
               </div>
 
-              <!-- 每一欄最後的「確認」按鈕與旁邊的「鎖定」選項 -->
+              
               <div class="p-3 bg-sanctuary-50/70 flex flex-col gap-2">
                 <div class="flex items-center gap-2">
                   <button
@@ -1294,7 +1290,7 @@
                     <span>${isLocked ? '已鎖定' : '確認'}</span>
                   </button>
 
-                  <!-- 鎖定核取方塊：只有 Admin 才能勾選或取消勾選 -->
+                  
                   <label
                     for="lock-checkbox-${idx}"
                     onclick="handleNonAdminLockClick(event)"
@@ -1368,9 +1364,7 @@
                   <h1 class="text-base sm:text-xl font-bold text-stone-900">
                     ${year} 年主日講道及 PPT 日程表
                   </h1>
-                  <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-sanctuary-100 text-sanctuary-800 border border-sanctuary-200">
-                    四列 × 五十三欄
-                  </span>
+                  
                 </div>
                 <p class="text-[11px] sm:text-xs text-stone-500 truncate">
                   已確認 ${confirmedCount} / 52 個星期日 · 已鎖定 ${lockedCount} 個星期日 · ${
@@ -1406,14 +1400,14 @@
                 <span class="hidden md:inline">發佈與權限</span>
               </button>
 
-              <button
+              /** <button
                 type="button"
                 onclick="toggleStorageModal(true)"
                 class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-sanctuary-100 hover:bg-sanctuary-200 text-sanctuary-900 border border-sanctuary-200 transition"
               >
                 <span>📁</span>
                 <span class="hidden md:inline">指定儲存位置</span>
-              </button>
+              </button> */
 
               <button
                 type="button"
